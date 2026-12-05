@@ -1,1 +1,103 @@
-# DirectAct-AI
+# DirectAct-AI (Lakshya-AI)
+
+**Define. Direct. Done.** — an AI agent that operates **Google Chrome** for you from natural-language
+instructions. It plans each step from the live page, asks you whenever it cannot continue safely
+(text **and** voice, strict 120-second reply window), and never closes your browser.
+
+> Browser-only. Desktop/OS automation was removed. Engineering history, requirements and the
+> implementation state live in [`.directact/`](.directact/).
+
+## What it does
+
+- **Dynamic browser automation** — inspects the page (DOM + ARIA roles/accessible names), the AI
+  planner picks one typed action at a time (navigate, click, type, select, check, press, scroll, read,
+  tabs, wait, go back), the result is verified, and the plan adapts. No site-specific scripts.
+- **Persistent Chrome** — real Chrome stays open across tasks, failures, cancellations, timeouts and
+  even backend restarts. It only closes when you explicitly ask.
+- **Chrome profiles** — detected automatically (names/emails from Chrome's metadata only). You
+  authorize a profile; DirectAct runs it in its own managed Chrome profile folder, where you sign in once.
+- **Human-in-the-Loop everywhere** — ambiguous instructions, missing information, login, 2FA, CAPTCHA,
+  browser security warnings, elements that cannot be found, invalid AI output, unverifiable results,
+  browser/profile problems and consequential actions all pause the task and ask you.
+- **Voice + text** — every question is shown and spoken (browser SpeechSynthesis); reply by typing,
+  clicking an option or speaking (SpeechRecognition where supported). Voice failures fall back to text.
+- **Strict 120 s timeout** — no valid reply within 120 seconds ⇒ the *task* is terminated with
+  "Task terminated because no user response was received within 120 seconds." Chrome stays open.
+
+## Architecture
+
+```
+React dashboard ── WebSocket /ws/{session}?token=JWT ──► FastAPI
+                                                          │
+            HybridTaskRouter (web | query) → ExecutionOrchestrator → MalwareGuard (policy + audit)
+                                                          │
+   TaskLifecycleManager (state machine) ◄──► HumanInterventionManager (120 s server-side timer)
+                                                          │
+           BrowserAgent: inspect → plan (LLM, validated) → action policy → execute → verify
+                                                          │
+        PersistentBrowserSessionManager → real Chrome over CDP (managed profile dir, detached)
+```
+
+| Module (backend/app/services) | Responsibility |
+|---|---|
+| `chrome_profiles.py` | Chrome profile discovery (metadata only) + per-user profile authorization |
+| `browser_session.py` | Persistent Browser Session Manager: launch/attach Chrome over CDP, tabs, reconnect, explicit close |
+| `browser/inspector.py` | Browser Inspection Engine: page snapshot, element refs, login/2FA/CAPTCHA/security signals |
+| `browser/actions.py` | Typed action schema (Pydantic) + Dynamic Browser Action Executor |
+| `browser/action_policy.py` | Security & Authorization Manager: ALLOW / CONFIRM / USER_ONLY per action |
+| `browser/agent.py` | AI Task Planner + execution loop + verification + recovery |
+| `task_lifecycle.py` | Task state machine (idle, running, needs_user_input, waiting_for_user, resuming, completed, failed, terminated, cancelled) + checkpoints |
+| `hitl_manager.py` | Human Intervention Manager (validation, stale/duplicate rejection, 120 s timeout) |
+| `security_guard.py`, `audit_log.py` | Deterministic request guard + hash-chained audit log |
+| `orchestrator.py`, `task_router.py`, `llm_service.py` | Pipeline, routing, Gemini/OpenAI providers |
+
+Frontend (`frontend/src`): `components/InterventionPanel` (question card, countdown, options, text and
+voice reply), `lib/voice.ts` (Voice Communication Manager), `components/ProfileSelector` (profiles,
+authorization, connect), `components/TimelinePanel` (timeline, live browser view, security, threats).
+
+## Setup (Windows)
+
+Requirements: Python 3.11+, Node 20+, Google Chrome.
+
+```powershell
+./start.ps1     # first run installs dependencies and creates backend/.env; starts :8000 and :5173
+```
+
+Manual:
+
+```powershell
+cd backend
+python -m pip install -r requirements.txt
+copy .env.example .env          # add GEMINI_API_KEY or OPENAI_API_KEY
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+cd ..\frontend
+npm install
+npm run dev                     # http://127.0.0.1:5173
+```
+
+First use: sign up → open the profile menu (top bar) → **Authorize** a Chrome profile → **Open / connect
+Chrome** → sign in to your sites once in that Chrome window → type an instruction, e.g.
+*"Open YouTube and play a video about artificial intelligence"*.
+
+### Why a separate Chrome profile folder?
+Since Chrome 136, Chrome refuses remote-debugging/automation on its default user-data directory
+(to stop cookie theft). DirectAct therefore never touches your everyday profile folder: each authorized
+profile gets its own folder under `BROWSER_DATA_DIR` (default `~/.directact-ai/chrome-profiles/`), and
+Chrome keeps your sign-ins there. DirectAct never reads, copies or exports cookies, passwords or tokens.
+
+## Security model
+- Backend binds to `127.0.0.1`; all REST/WebSocket routes require a JWT. If `JWT_SECRET_KEY` is not set,
+  a random secret is generated once and stored with owner-only permissions.
+- Navigation only to `http(s)`/`about:blank`; `javascript:`, `file:`, `data:`, `chrome:` are blocked.
+- Consequential actions (send, post, buy, pay, book, delete, transfer, account/security changes, sign out,
+  accepting terms) need your explicit Approve each time — a general instruction is not blanket permission.
+- Passwords, payment-card fields and one-time codes are never typed by the agent; you enter them yourself.
+- CAPTCHAs and security warnings are never bypassed; page text is treated as data, not instructions.
+
+## Tests
+
+```powershell
+cd backend;  python -m pytest -q                 # set RUN_FULL_120S_TEST=1 to include the real 120 s test
+cd frontend; npm test; npm run build
+```
+Real-Chrome tests run automatically when Google Chrome is installed and are skipped otherwise.

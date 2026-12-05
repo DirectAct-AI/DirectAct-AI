@@ -1,0 +1,117 @@
+"""
+Security & Authorization Manager — per-action browser policy
+============================================================
+Every action the AI planner proposes is classified BEFORE it runs:
+
+  ALLOW     low-impact: open sites, read, search, scroll, navigate, explicitly
+            requested ordinary interactions.
+  CONFIRM   consequential / external effect: send, post, publish, buy, pay,
+            book, delete, transfer, change account/security settings, sign out,
+            accept terms … → explicit user confirmation via HITL (120 s rule).
+            A general instruction is NEVER blanket permission: each such
+            action is confirmed individually.
+  USER_ONLY the agent must not do it at all: typing passwords, payment-card
+            numbers, CVV or one-time codes. The user does it in Chrome.
+
+Deterministic (no LLM): prompt injection on a page cannot talk its way past it.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Optional
+
+from app.services.browser.inspector import PageElement, PageSnapshot
+
+
+class PolicyLevel(str, Enum):
+    ALLOW = "allow"
+    CONFIRM = "confirm"
+    USER_ONLY = "user_only"
+
+
+@dataclass(frozen=True)
+class PolicyDecision:
+    level: PolicyLevel
+    reason: str
+    category: str = ""
+
+
+_CONSEQUENTIAL = [
+    ("send", r"\b(send|send now|reply|reply all|forward|submit message)\b"),
+    ("publish", r"\b(post|publish|tweet|share|upload|go live|comment)\b"),
+    ("purchase", r"\b(buy|buy now|purchase|place (your )?order|order now|checkout|check out|proceed to (pay|checkout)|add payment|pay|pay now|payment|donate|subscribe|start (free )?trial|book now|confirm booking|reserve)\b"),
+    ("delete", r"\b(delete|remove|discard|trash|erase|empty (trash|bin)|unsubscribe|cancel (my )?(order|subscription|booking|account))\b"),
+    ("money", r"\b(transfer|withdraw|send money|request money)\b"),
+    ("account", r"\b(change|update|reset) (password|email|phone|security|2fa|two.factor)\b|\b(deactivate|close|delete) (account|profile)\b|\b(sign|log) ?out\b|\blogout\b"),
+    ("agreement", r"\b(i agree|accept (all|terms)|agree and continue|sign (the )?(contract|agreement))\b"),
+    ("confirm", r"\b(confirm|submit|finish|complete (order|purchase|payment))\b"),
+]
+_CONSEQUENTIAL_RE = [(cat, re.compile(rx, re.I)) for cat, rx in _CONSEQUENTIAL]
+_RISKY_URL_RE = re.compile(r"/(logout|signout|sign-out|log-out|delete|unsubscribe|checkout/(place|confirm))\b", re.I)
+_SENSITIVE_AUTOCOMPLETE = ("cc-", "one-time-code", "current-password", "new-password")
+
+
+def _element_text(el: Optional[PageElement]) -> str:
+    if el is None:
+        return ""
+    return " ".join(str(x) for x in (el.name, el.attrs.get("form", ""), el.attrs.get("href", ""), el.attrs.get("value", "")) if x)
+
+
+def _is_sensitive_field(el: Optional[PageElement]) -> bool:
+    if el is None:
+        return False
+    ac = str(el.attrs.get("autocomplete", "")).lower()
+    return bool(el.attrs.get("sensitive")) or str(el.attrs.get("type", "")).lower() == "password" \
+        or any(ac.startswith(p) for p in _SENSITIVE_AUTOCOMPLETE)
+
+
+def _consequential_category(text: str) -> Optional[str]:
+    for cat, rx in _CONSEQUENTIAL_RE:
+        if rx.search(text):
+            return cat
+    return None
+
+
+def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str] = None) -> PolicyDecision:
+    """``focus_ref``: element last typed into (Enter submits it)."""
+    kind = getattr(action, "action", "")
+    if kind in ("read", "scroll", "wait", "switch_tab", "go_back", "ask_user", "done", "fail"):
+        return PolicyDecision(PolicyLevel.ALLOW, "read-only or control action")
+
+    if kind in ("navigate", "new_tab"):
+        url = getattr(action, "url", "") or ""
+        if url and _RISKY_URL_RE.search(url):
+            return PolicyDecision(PolicyLevel.CONFIRM, f"Opening {url} may sign you out or change data", "account")
+        return PolicyDecision(PolicyLevel.ALLOW, "navigation")
+
+    element = snapshot.element(getattr(action, "ref", "") or "") if hasattr(action, "ref") else None
+
+    if kind == "type":
+        if _is_sensitive_field(element):
+            return PolicyDecision(PolicyLevel.USER_ONLY,
+                                  "This field holds a password, payment card or one-time code; DirectAct never types those.",
+                                  "credentials")
+        if getattr(action, "submit", False):
+            cat = _consequential_category(_element_text(element))
+            if cat:
+                return PolicyDecision(PolicyLevel.CONFIRM, f"Submitting '{element.name if element else ''}' ({cat})", cat)
+        return PolicyDecision(PolicyLevel.ALLOW, "typing into an ordinary field")
+
+    if kind in ("click", "check", "select"):
+        cat = _consequential_category(_element_text(element))
+        if cat:
+            label = element.name if element else getattr(action, "ref", "")
+            return PolicyDecision(PolicyLevel.CONFIRM, f"'{label}' looks like a {cat} action with external effect", cat)
+        return PolicyDecision(PolicyLevel.ALLOW, "ordinary interaction")
+
+    if kind == "press":
+        if getattr(action, "key", "") in ("Enter", "Space") and focus_ref:
+            focused = snapshot.element(focus_ref)
+            cat = _consequential_category(_element_text(focused))
+            if cat:
+                return PolicyDecision(PolicyLevel.CONFIRM, f"Pressing Enter submits '{focused.name}' ({cat})", cat)
+        return PolicyDecision(PolicyLevel.ALLOW, "key press")
+
+    return PolicyDecision(PolicyLevel.CONFIRM, f"Unrecognized action '{kind}'", "unknown")
