@@ -27,3 +27,11 @@
   default; SECRET_KEY removed; sqlalchemy 2.0.43; start.ps1 checks Chrome (no bundled Chromium); README rewritten;
   .gitignore excludes .directact/backup + tmp; flaky SQLite-lock test harness fixed. Final: 77 passed (cloud, real Chrome),
   68 passed (VM), frontend tests/build OK.
+
+## 2026-12-05 — Universal Agent Extension started
+- Created UNIVERSAL_MEMORY_SPEC.md, UNIVERSAL_AGENT_EXTENSION_PLAN.md, UNIVERSAL_AGENT_EXTENSION_STATE.md.
+- U1: persistent user-isolated memory (BrowserTask/TaskEvent/MemoryRecord/ArtifactReference, FTS5 search, redaction, hooks, /api/v1/memory routes); tests green.
+- U2: memory-grounded recall answers (no fabrication; ambiguity → ask), continue-previous-task from checkpoint with live-page re-check; tests green.
+- U3: document/PDF reading with page references, downloads as artifacts (executables refused), artifact memory.
+- U4: ads/sponsored never clicked (Skip-ad allowed), consent/dialog awareness, unexpected-change detection, verified CAPTCHA hand-off, password-manager-assisted sign-in.
+- U5: History tab (search, detail timeline, continue, delete, delete-all), resume_task_id over WebSocket, README memory section. Backend 117 passed/1 skipped (real Chrome); frontend tsc/vitest/build OK; UI e2e OK.

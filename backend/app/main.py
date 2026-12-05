@@ -26,6 +26,8 @@ async def lifespan(app: FastAPI):
     os.makedirs(os.path.dirname(settings.audit_log_path), exist_ok=True)
     os.makedirs(settings.screenshot_path, exist_ok=True)
     await init_db()
+    from app.services import memory_hooks
+    memory_hooks.install()
     logger.info("✅ Database initialized")
     logger.info(f"🌐 CORS origins: {settings.cors_origins}")
     logger.info(f"🤖 LLM provider: {settings.llm_provider}")
@@ -37,6 +39,12 @@ async def lifespan(app: FastAPI):
     # Shutdown
     if not warmup_task.done():
         warmup_task.cancel()
+    # Persist any in-flight memory writes (bounded wait).
+    from app.services.memory_service import memory_recorder
+    try:
+        await asyncio.wait_for(memory_recorder.flush(), timeout=10)
+    except asyncio.TimeoutError:
+        logger.warning("Memory flush timed out at shutdown")
     # Drop CDP connections only — Chrome windows, tabs and logins stay open.
     from app.services.browser_session import browser_sessions
     await browser_sessions.detach_all()

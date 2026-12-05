@@ -37,6 +37,8 @@ async def get_db() -> AsyncSession:
 
 async def init_db():
     """Create tables and apply small compatibility migrations on startup."""
+    import app.models.models  # noqa: F401  (register tables)
+    import app.models.memory  # noqa: F401
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_apply_compatibility_migrations)
@@ -56,3 +58,19 @@ def _apply_compatibility_migrations(connection) -> None:
         connection.execute(text(
             "ALTER TABLE sessions ADD COLUMN user_id VARCHAR(36)"
         ))
+
+    _ensure_memory_fts(connection)
+
+
+def _ensure_memory_fts(connection) -> None:
+    """Full-text index over memory_records (SQLite FTS5). Optional: search
+    falls back to LIKE when FTS5 is unavailable."""
+    if connection.dialect.name != "sqlite":
+        return
+    try:
+        connection.execute(text(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5("
+            "record_id UNINDEXED, user_id UNINDEXED, title, content, tokenize='porter unicode61')"
+        ))
+    except Exception:  # pragma: no cover - sqlite built without fts5
+        pass

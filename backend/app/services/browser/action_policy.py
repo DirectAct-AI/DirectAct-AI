@@ -12,6 +12,8 @@ Every action the AI planner proposes is classified BEFORE it runs:
             action is confirmed individually.
   USER_ONLY the agent must not do it at all: typing passwords, payment-card
             numbers, CVV or one-time codes. The user does it in Chrome.
+  DENY      never done, not even with approval: clicking advertisements /
+            sponsored links (a "Skip ad" control is allowed).
 
 Deterministic (no LLM): prompt injection on a page cannot talk its way past it.
 """
@@ -29,6 +31,11 @@ class PolicyLevel(str, Enum):
     ALLOW = "allow"
     CONFIRM = "confirm"
     USER_ONLY = "user_only"
+    DENY = "deny"
+
+
+_AD_URL_RE = re.compile(r"(doubleclick\.net|googleadservices\.com|googlesyndication\.com|/aclk\?|adclick|"
+                        r"/pagead/|[?&](gclid|adurl)=)", re.I)
 
 
 @dataclass(frozen=True)
@@ -82,11 +89,18 @@ def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str
 
     if kind in ("navigate", "new_tab"):
         url = getattr(action, "url", "") or ""
+        if url and _AD_URL_RE.search(url):
+            return PolicyDecision(PolicyLevel.DENY, "This is an advertising/click-tracking link; ads are never opened", "ad")
         if url and _RISKY_URL_RE.search(url):
             return PolicyDecision(PolicyLevel.CONFIRM, f"Opening {url} may sign you out or change data", "account")
         return PolicyDecision(PolicyLevel.ALLOW, "navigation")
 
     element = snapshot.element(getattr(action, "ref", "") or "") if hasattr(action, "ref") else None
+    if element is not None and element.attrs.get("ad") and not element.attrs.get("skip_ad") \
+            and kind in ("click", "check", "select", "download", "type", "press"):
+        return PolicyDecision(PolicyLevel.DENY,
+                              f"'{element.name or element.ref}' is an advertisement or sponsored link; ads are never clicked",
+                              "ad")
 
     if kind == "type":
         if _is_sensitive_field(element):
@@ -98,6 +112,21 @@ def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str
             if cat:
                 return PolicyDecision(PolicyLevel.CONFIRM, f"Submitting '{element.name if element else ''}' ({cat})", cat)
         return PolicyDecision(PolicyLevel.ALLOW, "typing into an ordinary field")
+
+    if kind == "read_document":
+        url = getattr(action, "url", "") or ""
+        if url and _RISKY_URL_RE.search(url):
+            return PolicyDecision(PolicyLevel.CONFIRM, f"Fetching {url} may sign you out or change data", "account")
+        return PolicyDecision(PolicyLevel.ALLOW, "reading a document")
+
+    if kind == "download":
+        # Downloading a file is allowed (executables are refused by the executor);
+        # a download button that also buys/pays/submits still needs confirmation.
+        cat = _consequential_category(_element_text(element))
+        if cat:
+            label = element.name if element else getattr(action, "ref", "")
+            return PolicyDecision(PolicyLevel.CONFIRM, f"'{label}' looks like a {cat} action with external effect", cat)
+        return PolicyDecision(PolicyLevel.ALLOW, "file download")
 
     if kind in ("click", "check", "select"):
         cat = _consequential_category(_element_text(element))

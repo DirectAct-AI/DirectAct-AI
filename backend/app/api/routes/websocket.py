@@ -115,6 +115,7 @@ async def websocket_endpoint(
                         user_content=payload.get("content", ""),
                         target_engine=payload.get("target_engine"),
                         user_id=user_id,
+                        resume_task_id=payload.get("resume_task_id"),
                     )
 
                 elif event_type == "intervention_response":
@@ -225,7 +226,8 @@ async def _send_notice(session_id: str, text: str) -> None:
     await manager.send_stream_end(session_id, msg_id)
 
 
-async def _start_chat_job(session_id: str, user_content: str, target_engine, user_id: str) -> None:
+async def _start_chat_job(session_id: str, user_content: str, target_engine, user_id: str,
+                          resume_task_id: str | None = None) -> None:
     if not (user_content or "").strip():
         return
     running = _session_jobs.get(session_id)
@@ -243,7 +245,7 @@ async def _start_chat_job(session_id: str, user_content: str, target_engine, use
         try:
             await _handle_chat_message(
                 session_id=session_id, user_content=user_content,
-                target_engine=target_engine, user_id=user_id,
+                target_engine=target_engine, user_id=user_id, resume_task_id=resume_task_id,
             )
         except asyncio.CancelledError:
             await _send_notice(session_id, "⏹️ Task cancelled. Your browser was left open.")
@@ -292,6 +294,7 @@ async def _handle_chat_message(
     user_content: str,
     target_engine: str = None,
     user_id: str = "",
+    resume_task_id: str | None = None,
 ) -> None:
     """
     Full pipeline:
@@ -331,6 +334,7 @@ async def _handle_chat_message(
                 db=db,
                 target_engine=target_engine,
                 user_id=user_id,
+                resume_task_id=resume_task_id if isinstance(resume_task_id, str) else None,
             )
         except Exception as orch_err:
             logger.error(f"Orchestrator pipeline error: {orch_err}", exc_info=True)
@@ -366,7 +370,13 @@ async def _handle_chat_message(
         full_response = ""
         start_time = datetime.utcnow()
 
-        if orch_result.task_type == "web":
+        if orch_result.status == "memory_answer" and not (orch_result.memory_usable and llm_service.is_configured):
+            # Deterministic, memory-grounded reply (no records, ambiguity, or no LLM):
+            # nothing is invented.
+            full_response = orch_result.output
+            await manager.send_text_chunk(session_id, full_response, msg_id)
+            await manager.send_stream_end(session_id, msg_id)
+        elif orch_result.task_type == "web":
             if orch_result.status in {"cancelled", "terminated"}:
                 full_response = f"⏹️ {orch_result.output} Your browser was left open."
             elif orch_result.status == "blocked":
@@ -455,6 +465,10 @@ def _build_enriched_prompt(user_input: str, orch_result) -> str:
     Enrich the user prompt with routing context so the LLM can give
     a more precise, action-aware response.
     """
+    if getattr(orch_result, "status", "") == "memory_answer":
+        from app.services.memory_context import MEMORY_ANSWER_RULES
+        return (f"[SYSTEM CONTEXT — do not repeat this header]\n{MEMORY_ANSWER_RULES}\n\n"
+                f"{orch_result.memory_prompt}\n\nUSER QUESTION: {user_input}")
     decision = orch_result.decision
     task_type = decision.task_type.value
 

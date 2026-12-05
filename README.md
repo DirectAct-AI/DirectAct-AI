@@ -85,6 +85,31 @@ Since Chrome 136, Chrome refuses remote-debugging/automation on its default user
 profile gets its own folder under `BROWSER_DATA_DIR` (default `~/.directact-ai/chrome-profiles/`), and
 Chrome keeps your sign-ins there. DirectAct never reads, copies or exports cookies, passwords or tokens.
 
+## Memory, history and documents
+
+DirectAct remembers the browser tasks **you ask it to do** — nothing else you browse is recorded.
+
+- **What is stored** (SQLite, per user): each task's request, status, sites visited, a resumable checkpoint, a
+  timeline of what was done / verified / failed, your replies and decisions, text the agent read, and references
+  to documents and downloads (files under `~/.directact-ai/artifacts/<user>/<task>/`).
+- **Never stored**: passwords, payment-card numbers, CVV/PIN/one-time codes, tokens, cookies. Text is redacted
+  before it is written.
+- **Ask about past work** — "what did I look up about the library earlier?" — answers come only from your
+  history, labelled with date and whether the result was verified; if nothing matches you are told so, and if
+  several tasks match you are asked which one.
+- **Continue unfinished work** — "continue my previous task", or the ▶ button in the **History** tab. The saved
+  checkpoint is context only: the agent re-checks the live page before acting and does not repeat finished steps.
+  A 120-second timeout ends only the task; its history and checkpoint stay.
+- **Documents** — the agent can read PDFs/HTML/text the browser can open (`read_document`) and cite page numbers,
+  and keep downloads as task files. Executables/installers are never downloaded.
+- **Ads** — advertisements and sponsored links are never clicked (a "Skip ad" button is fine). Cookie banners are
+  answered with the most privacy-preserving choice.
+- **Sign-in** — when you ask it to log in, DirectAct focuses the account field so **Chrome's own password manager**
+  can offer your saved account; you pick it and press Sign in. DirectAct never reads, types or stores passwords.
+- **Control**: the **History** tab (right panel) lets you search, open, continue and delete tasks, or delete all
+  history. API: `GET/DELETE /api/v1/memory/tasks[/{id}]`, `GET /api/v1/memory/search?q=`,
+  `DELETE /api/v1/memory?confirm=true`, `POST /api/v1/memory/retention {"days": N}`.
+
 ## Security model
 - Backend binds to `127.0.0.1`; all REST/WebSocket routes require a JWT. If `JWT_SECRET_KEY` is not set,
   a random secret is generated once and stored with owner-only permissions.

@@ -238,7 +238,25 @@ class HumanInterventionManager:
         self._emitter: Emitter = emitter or _default_emitter
         self._pending: dict[str, InterventionRequest] = {}
         self._resolved: "OrderedDict[str, InterventionRequest]" = OrderedDict()
+        self._observers: list[Callable[[str, "InterventionRequest", Optional["InterventionResponse"]], None]] = []
         lifecycle.add_cancel_hook(self._on_task_stopped)
+
+    def add_observer(self, observer) -> None:
+        """``observer(event, request, response)`` for "requested", "answered",
+        "timed_out" and "cancelled". Failures are logged, never raised."""
+        if observer not in self._observers:
+            self._observers.append(observer)
+
+    def remove_observer(self, observer) -> None:
+        if observer in self._observers:
+            self._observers.remove(observer)
+
+    def _notify(self, event: str, req, response=None) -> None:
+        for obs in list(self._observers):
+            try:
+                obs(event, req, response)
+            except Exception:
+                logger.exception("HITL observer failed")
 
     def set_emitter(self, emitter: Emitter) -> None:
         self._emitter = emitter
@@ -307,6 +325,7 @@ class HumanInterventionManager:
         record.pending_intervention_id = req.intervention_id
         self.lifecycle.save_checkpoint(task_id, pending_intervention=req.intervention_id)
         self._pending[req.intervention_id] = req
+        self._notify("requested", req)
         # Explain + Communicate
         await self._emit(req.session_id, req.to_event_payload())
         await self.lifecycle.transition(task_id, TaskState.WAITING_FOR_USER, req.title)
@@ -328,6 +347,7 @@ class HumanInterventionManager:
         if req.future.done() and not req.future.cancelled() and req.status == InterventionStatus.ANSWERED:
             response: InterventionResponse = req.future.result()
             self._finish(req, InterventionStatus.ANSWERED)
+            self._notify("answered", req, response)
             await self._emit_resolved(req, "answered", f"Reply received via {response.channel}.", response.channel)
             await self.lifecycle.transition(task_id, TaskState.RESUMING, "user replied")
             await self.lifecycle.transition(task_id, TaskState.RUNNING, "resuming from checkpoint")
@@ -335,11 +355,13 @@ class HumanInterventionManager:
 
         if req.status == InterventionStatus.CANCELLED or self.lifecycle.require(task_id).is_terminal:
             self._finish(req, InterventionStatus.CANCELLED)
+            self._notify("cancelled", req)
             state = self.lifecycle.require(task_id).state
             raise TaskTerminated(task_id, state, f"Task {state.value} while waiting for your reply.")
 
         # Timeout: terminate ONLY the task (browser untouched).
         self._finish(req, InterventionStatus.TIMED_OUT)
+        self._notify("timed_out", req)
         await self._emit_resolved(req, "timed_out", TIMEOUT_TERMINATION_MESSAGE, None)
         await self.lifecycle.stop(task_id, TaskState.TERMINATED, TIMEOUT_TERMINATION_MESSAGE)
         raise TaskTerminated(task_id, TaskState.TERMINATED, TIMEOUT_TERMINATION_MESSAGE)

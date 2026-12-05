@@ -63,6 +63,8 @@ class OrchestratorResult:
         block_reason: str = "",
         plan: Optional[ActionPlan] = None,
         output: str = "",
+        memory_prompt: str = "",
+        memory_usable: bool = False,
     ):
         self.action_id = action_id
         self.status = status
@@ -76,6 +78,10 @@ class OrchestratorResult:
         self.block_reason = block_reason
         self.plan = plan
         self.output = output
+        # Memory-grounded answers: prompt block with provenance labels, and whether
+        # an LLM may phrase the answer (False → send the deterministic output).
+        self.memory_prompt = memory_prompt
+        self.memory_usable = memory_usable
 
     def to_dict(self) -> dict:
         return {
@@ -132,10 +138,22 @@ class ExecutionOrchestrator:
         target_engine: Optional[str] = None,
         execution_mode: str = ExecutionMode.AUTONOMOUS,
         user_id: str = "",
+        resume_task_id: Optional[str] = None,
     ) -> OrchestratorResult:
         """Process user input through the full pipeline."""
         action_id = str(uuid.uuid4())
         logger.info(f"Orchestrator: processing action={action_id[:8]} session={session_id}")
+
+        # Step 0: requests about earlier work → memory (recall) or task continuation.
+        from app.services.memory_context import detect_memory_intent
+        memory_intent = detect_memory_intent(user_input) if user_id else None
+        if user_id and resume_task_id:
+            return await self._resume_previous_task(user_input, action_id, session_id, db, execution_mode, user_id,
+                                                    task_id=resume_task_id)
+        if memory_intent == "resume":
+            return await self._resume_previous_task(user_input, action_id, session_id, db, execution_mode, user_id)
+        if memory_intent == "recall" and target_engine != "web":
+            return await self._answer_from_memory(user_input, action_id, user_id)
 
         # Step 1: Route (web | query). Ambiguous requests use the LLM classifier.
         decision = task_router.classify(user_input, target_engine=target_engine)
@@ -173,6 +191,76 @@ class ExecutionOrchestrator:
             user_id=user_id,
         )
 
+    async def _answer_from_memory(self, user_input: str, action_id: str, user_id: str) -> OrchestratorResult:
+        from app.services.memory_context import build_memory_context
+        ctx = await build_memory_context(user_id, user_input)
+        return OrchestratorResult(
+            action_id=action_id, status="memory_answer", task_type="query", intent="Answer from task history",
+            routing_method="memory", output=ctx.plain_answer(), memory_prompt=ctx.prompt_block(),
+            memory_usable=not ctx.empty and not ctx.ambiguous,
+        )
+
+    async def _resume_previous_task(self, user_input: str, action_id: str, session_id: str, db: AsyncSession,
+                                    execution_mode: str, user_id: str,
+                                    task_id: Optional[str] = None) -> OrchestratorResult:
+        """Continue an unfinished task from its saved checkpoint. The agent re-inspects
+        the live page before acting; nothing is assumed from the checkpoint alone."""
+        import re as _re
+        from app.services.memory_context import resume_context
+        from app.services.memory_service import memory_service
+        from app.services.hitl_manager import task_lifecycle
+
+        live = {t.task_id for t in task_lifecycle.active_for_session(session_id)}
+        candidates = [t for t in await memory_service.unfinished_tasks(user_id, limit=500 if task_id else 6) if t.id not in live]
+        if task_id:  # explicit choice from the History panel (must be the caller's own unfinished task)
+            candidates = [t for t in candidates if t.id == task_id]
+            if not candidates:
+                return OrchestratorResult(action_id=action_id, status="memory_answer", task_type="query",
+                                          intent="Continue a previous task", routing_method="memory",
+                                          output="That task can't be continued: it is not an unfinished task of yours.")
+
+        def _msg(text: str) -> OrchestratorResult:
+            return OrchestratorResult(action_id=action_id, status="memory_answer", task_type="query",
+                                      intent="Continue a previous task", routing_method="memory", output=text)
+
+        if not candidates:
+            return _msg("I don't have an unfinished task to continue in your history. Tell me what you'd like to do.")
+        chosen = None
+        num = _re.search(r"\b(?:task\s*|#|number\s*)?(\d{1,2})\b", user_input)
+        if len(candidates) == 1:
+            chosen = candidates[0]
+        elif num and 1 <= int(num.group(1)) <= len(candidates):
+            chosen = candidates[int(num.group(1)) - 1]
+        else:
+            words = {w for w in _re.findall(r"[a-z0-9]{4,}", user_input.lower())} - {
+                "continue", "resume", "previous", "last", "task", "where", "left", "finish", "earlier", "unfinished",
+                "that", "with", "from", "please", "stopped"}
+            scored = sorted(((sum(w in (c.instruction + " " + " ".join(c.sites or [])).lower() for w in words), c)
+                             for c in candidates), key=lambda x: x[0], reverse=True)
+            if scored[0][0] > 0 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+                chosen = scored[0][1]
+        if chosen is None:
+            listing = "\n".join(f"{i}. {c.instruction[:120]} — {c.status}, {c.updated_at:%Y-%m-%d %H:%M} UTC"
+                                 for i, c in enumerate(candidates, 1))
+            return _msg(f"You have several unfinished tasks:\n{listing}\n"
+                        "Which one should I continue? Reply for example \"continue task 2\".")
+
+        detail = await memory_service.get_task(user_id, chosen.id) or {"task": {}, "events": []}
+        prior = resume_context(detail["task"], detail["events"])
+        decision = task_router.classify(chosen.instruction, target_engine="web")
+        cp_url = (chosen.checkpoint or {}).get("url")
+        if cp_url and cp_url.startswith(("http://", "https://")):
+            decision.parameters["url"] = cp_url
+        await self._log_action(
+            db=db, action_id=action_id, session_id=session_id, action_type="web",
+            description=f"Continue: {chosen.instruction[:200]}", command=user_input, status="pending",
+            threat_level="none", requires_approval=False,
+        )
+        return await self._execute_web_task(
+            user_input=chosen.instruction, decision=decision, action_id=action_id, session_id=session_id, db=db,
+            execution_mode=execution_mode, user_id=user_id, prior_context=prior, resumed_from=chosen.id,
+        )
+
     async def _execute_web_task(
         self,
         user_input: str,
@@ -182,6 +270,8 @@ class ExecutionOrchestrator:
         db: AsyncSession,
         execution_mode: str = ExecutionMode.AUTONOMOUS,
         user_id: str = "",
+        prior_context: Optional[list] = None,
+        resumed_from: Optional[str] = None,
     ) -> OrchestratorResult:
         """Run one browser task under the task lifecycle + Human-in-the-Loop manager.
 
@@ -203,6 +293,9 @@ class ExecutionOrchestrator:
             task_lifecycle.attach_runner(action_id, current)
         await task_lifecycle.transition(action_id, TaskState.RUNNING, "task accepted")
         task_lifecycle.save_checkpoint(action_id, phase="security_check", url=url)
+        from app.services.memory_service import memory_recorder, memory_service
+        if resumed_from and user_id:
+            memory_recorder.submit(memory_service.mark_resumed(action_id, resumed_from, user_id))
 
         def _result(status: str, output: str, threat: str = "none", block_reason: str = "") -> OrchestratorResult:
             return OrchestratorResult(
@@ -269,8 +362,9 @@ class ExecutionOrchestrator:
             task_lifecycle.save_checkpoint(action_id, phase="browser_execution")
             from app.services.web_engine import web_engine
             try:
+                extra = {"prior_context": prior_context} if prior_context else {}
                 web_result = await web_engine.run_task(
-                    task_query=user_input, url=url, session_id=session_id, task_id=action_id, page=page,
+                    task_query=user_input, url=url, session_id=session_id, task_id=action_id, page=page, **extra,
                 )
             except TaskTerminated:
                 raise
@@ -283,6 +377,14 @@ class ExecutionOrchestrator:
             elapsed = (_time.perf_counter() - t0) * 1000
             steps = web_result.get("steps", 1)
             output = web_result.get("output", "")
+            if user_id:
+                ok = bool(web_result.get("success", False))
+                # Outcome is stored as verified ONLY when the agent verified it.
+                memory_recorder.submit(memory_service.finish_task(
+                    action_id, user_id, status="completed" if ok else "failed",
+                    summary=output if ok else (web_result.get("error") or output),
+                    verified=ok and bool(web_result.get("verified")),
+                    final_url=web_result.get("final_url"), extracted=web_result.get("extracted") or []))
             if web_result.get("success", False):
                 await task_lifecycle.transition(action_id, TaskState.COMPLETED, "task completed")
                 await _emit(session_id, TaskCompletedEvent(

@@ -116,7 +116,7 @@ interface AppState {
   llmReady: boolean;
 
   // UI State
-  activeTab: 'timeline' | 'browser' | 'threats' | 'security';
+  activeTab: 'timeline' | 'browser' | 'threats' | 'security' | 'history';
   isStreaming: boolean;
   layoutMode: 'large' | 'cinema' | 'equal';
 

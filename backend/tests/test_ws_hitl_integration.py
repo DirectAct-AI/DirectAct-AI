@@ -218,3 +218,159 @@ def test_chrome_routes_require_auth(client):
     assert r.status_code == 200 and "profiles" in r.json()
     bad = c.post("/api/v1/browser/close", json={}, headers={"Authorization": f"Bearer {token}"})
     assert bad.status_code == 400 and rec.closed == 0          # never closes without explicit confirm
+
+
+def test_completed_task_is_in_memory_api_and_isolated(client):
+    c, token, sid, rec = client
+    with _open(c, token, sid) as ws:
+        ws.send_text(json.dumps({"type": "chat_message", "content": RISKY, "target_engine": "web"}))
+        req = _until(ws, lambda m: m["type"] == "intervention_requested")
+        ws.send_text(json.dumps({"type": "intervention_response", "intervention_id": req["intervention_id"],
+                                 "text": "Approve"}))
+        _until(ws, lambda m: m["type"] == "task_state_changed" and m["state"] == "completed")
+    import asyncio
+    from app.services.memory_service import memory_recorder
+    hdr = {"Authorization": f"Bearer {token}"}
+    task = None
+    for _ in range(50):
+        c.portal.call(memory_recorder.flush)
+        tasks = c.get("/api/v1/memory/tasks", headers=hdr).json()["tasks"]
+        task = next((t for t in tasks if t["id"] == req["task_id"]), None)
+        if task and task["status"] == "completed":
+            break
+        c.portal.call(asyncio.sleep, 0.05)
+    assert task and task["status"] == "completed" and task["outcome_summary"] == "done"
+    assert task["verified"] is False  # recorder engine reported no verification
+    detail = c.get(f"/api/v1/memory/tasks/{task['id']}", headers=hdr).json()
+    kinds = [e["kind"] for e in detail["events"]]
+    assert "requested" in kinds and "intervention" in kinds and "user_response" in kinds and "outcome" in kinds
+    other = c.post("/api/v1/auth/register", json={"name": "O", "email": f"o{time.time_ns()}@example.com",
+                                                   "password": "secret123"}).json()["token"]
+    ohdr = {"Authorization": f"Bearer {other}"}
+    assert c.get(f"/api/v1/memory/tasks/{task['id']}", headers=ohdr).status_code == 404
+    assert c.delete(f"/api/v1/memory/tasks/{task['id']}", headers=ohdr).status_code == 404
+    assert c.get("/api/v1/memory/search", params={"q": "emails"}, headers=ohdr).json()["results"] == []
+    assert c.delete("/api/v1/memory", headers=hdr).status_code == 400
+    assert c.delete(f"/api/v1/memory/tasks/{task['id']}", headers=hdr).json() == {"deleted": True}
+    assert c.get(f"/api/v1/memory/tasks/{task['id']}", headers=hdr).status_code == 404
+
+
+def _user_id(c, token):
+    r = c.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    return r.json()["id"]
+
+
+def _wait_jobs(c):
+    import asyncio
+    from app.api.routes import websocket as ws_routes
+    for _ in range(100):
+        if all(job.done() for job in ws_routes._session_jobs.values()):
+            return
+        c.portal.call(asyncio.sleep, 0.05)
+
+
+def _answer(ws):
+    """Next assistant reply, skipping the connect greeting."""
+    while True:
+        text = _chat_reply(ws)
+        if "Hey there" not in text:
+            return text
+
+
+def test_recall_answers_only_from_memory(client):
+    c, token, sid, rec = client
+    from app.services.memory_service import memory_service
+    uid = _user_id(c, token)
+
+    async def seed():
+        await memory_service.start_task(task_id=f"t-{time.time_ns()}", user_id=uid, session_id=sid,
+                                        instruction="find the opening hours of the city library")
+    c.portal.call(seed)
+    with _open(c, token, sid) as ws:
+        ws.send_text(json.dumps({"type": "chat_message", "content": "what did I look up about the library earlier?"}))
+        reply = _answer(ws)
+        assert "library" in reply.lower() and "history" in reply.lower()
+        _wait_jobs(c)
+        ws.send_text(json.dumps({"type": "chat_message", "content": "what did I buy on the other day previously?"}))
+        reply2 = _answer(ws)
+        assert "couldn't find" in reply2.lower()
+    assert rec.ran == []
+
+
+def test_continue_previous_task_resumes_from_checkpoint(client, monkeypatch):
+    c, token, sid, rec = client
+    from app.services.memory_service import memory_service
+    from app.services.web_engine import web_engine as engine
+    uid = _user_id(c, token)
+    calls = []
+
+    async def run_task(task_query, url, session_id, task_id, page=None, prior_context=None):
+        calls.append({"q": task_query, "url": url, "prior": prior_context, "task_id": task_id})
+        return {"success": True, "output": "finished", "steps": 2, "verified": True}
+    monkeypatch.setattr(engine, "run_task", run_task)
+    old = f"old-{time.time_ns()}"
+
+    async def seed():
+        await memory_service.start_task(task_id=old, user_id=uid, session_id=sid,
+                                        instruction="collect the three newest posts from news.example.test")
+        await memory_service.save_checkpoint(old, uid, {"url": "https://news.example.test/page/2", "step": 4,
+                                                         "completed_actions": ["read post 1", "read post 2"]})
+        await memory_service.set_status(old, "terminated", error="no reply")
+    c.portal.call(seed)
+    with _open(c, token, sid) as ws:
+        ws.send_text(json.dumps({"type": "chat_message", "content": "continue my previous task"}))
+        _until(ws, lambda m: m["type"] == "task_state_changed" and m["state"] == "completed")
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["q"] == "collect the three newest posts from news.example.test"
+    assert call["url"] == "https://news.example.test/page/2"
+    joined = "\n".join(call["prior"])
+    assert "RESUMING" in joined and "read post 2" in joined
+    from app.services.memory_service import memory_recorder
+
+    async def check():
+        await memory_recorder.flush()
+        o = await memory_service.get_task(uid, old)
+        n = await memory_service.get_task(uid, call["task_id"])
+        return o, n
+    o, n = c.portal.call(check)
+    assert o["task"]["status"] == "resumed"
+    assert n["task"]["resumed_from"] == old and n["task"]["status"] == "completed" and n["task"]["verified"] is True
+    # nothing left to continue now
+    _wait_jobs(c)
+    with _open(c, token, sid) as ws:
+        ws.send_text(json.dumps({"type": "chat_message", "content": "continue my previous task"}))
+        assert "don't have an unfinished task" in _answer(ws)
+
+
+def test_resume_by_explicit_task_id_from_history_panel(client, monkeypatch):
+    c, token, sid, rec = client
+    from app.services.memory_service import memory_service
+    from app.services.web_engine import web_engine as engine
+    uid = _user_id(c, token)
+    calls = []
+
+    async def run_task(task_query, url, session_id, task_id, page=None, prior_context=None):
+        calls.append(task_query)
+        return {"success": True, "output": "ok", "steps": 1}
+    monkeypatch.setattr(engine, "run_task", run_task)
+    a, b = f"a-{time.time_ns()}", f"b-{time.time_ns()}"
+    other_token = c.post("/api/v1/auth/register", json={"name": "X", "email": f"x{time.time_ns()}@example.com",
+                                                         "password": "secret123"}).json()["token"]
+    other_uid = _user_id(c, other_token)
+
+    async def seed():
+        for tid, instr in ((a, "compare two laptops on shop.test"), (b, "summarize the blog at blog.test")):
+            await memory_service.start_task(task_id=tid, user_id=uid, session_id=sid, instruction=instr)
+            await memory_service.set_status(tid, "failed", error="x")
+        await memory_service.start_task(task_id="foreign-" + a, user_id=other_uid, session_id="s",
+                                        instruction="someone else's task")
+        await memory_service.set_status("foreign-" + a, "failed")
+    c.portal.call(seed)
+    with _open(c, token, sid) as ws:
+        ws.send_text(json.dumps({"type": "chat_message", "content": "Continue", "resume_task_id": "foreign-" + a}))
+        assert "can't be continued" in _answer(ws)
+        _wait_jobs(c)
+        ws.send_text(json.dumps({"type": "chat_message", "content": "Continue: summarize", "resume_task_id": b}))
+        _until(ws, lambda m: m["type"] == "task_state_changed" and m["state"] == "completed")
+    assert calls == ["summarize the blog at blog.test"]

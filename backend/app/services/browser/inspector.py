@@ -46,6 +46,28 @@ _SNAPSHOT_JS = r"""
     const nm = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
     return t === 'password' || ac.startsWith('cc-') || /card.?num|cvv|cvc|security.?code/.test(nm);
   };
+  // Generic advertising markers (attributes/labels used by ad slots and ad networks,
+  // the HTML rel="sponsored" convention, and visible "Sponsored"/"Ad" badges).
+  const AD_ATTR = /(^|[\s_-])(ad|ads|advert|advertisement|adslot|ad-slot|adunit|ad-unit|adsbygoogle|sponsor|sponsored|promoted|promo-ad|dfp)([\s_-]|$)/i;
+  const AD_HREF = /(doubleclick\.net|googleadservices\.com|googlesyndication\.com|\/aclk\?|adclick|adservice|\/pagead\/|ads\.[a-z0-9-]+\.[a-z]+\/|[?&](gclid|adurl)=)/i;
+  const AD_BADGE = /^(sponsored|ad|ads|advertisement|promoted|anzeige|publicité|patrocinado)\s*[:·•|-]?$/i;
+  const isAd = (el) => {
+    if ((el.getAttribute('rel') || '').toLowerCase().includes('sponsored')) return true;
+    if (el.tagName === 'A' && AD_HREF.test(el.getAttribute('href') || '')) return true;
+    let node = el;
+    for (let depth = 0; node && depth < 7; depth++, node = node.parentElement) {
+      const attrs = [node.id, typeof node.className === 'string' ? node.className : '', node.getAttribute && node.getAttribute('aria-label'),
+                     node.getAttribute && node.getAttribute('data-ad'), node.getAttribute && node.getAttribute('data-testid')].join(' ');
+      if (AD_ATTR.test(attrs) || (node.hasAttribute && (node.hasAttribute('data-ad-slot') || node.hasAttribute('data-ad-client')))) return true;
+      if (depth > 0 && depth < 4 && node.querySelector) {
+        const badge = Array.from(node.children || []).find(c => c !== el && !c.contains(el) && AD_BADGE.test(text(c.innerText, 30)));
+        if (badge) return true;
+      }
+    }
+    return false;
+  };
+  const SKIP_AD = /^(skip( ad| ads)?|skip in \d+|close ad|ad schließen)\b/i;
+  const inDialog = (el) => !!el.closest('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]');
   const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],' +
     '[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=searchbox],[role=textbox],[onclick],[tabindex]:not([tabindex="-1"])';
   document.querySelectorAll(`[${REF}]`).forEach(el => el.removeAttribute(REF));
@@ -66,6 +88,9 @@ _SNAPSHOT_JS = r"""
     if (tag === 'a') item.href = text(el.getAttribute('href'), 160);
     if (['input','textarea','select'].includes(tag)) item.value = sensitive(el) ? (el.value ? '***' : '') : text(el.value, 80);
     if (sensitive(el)) item.sensitive = true;
+    if (SKIP_AD.test(item.name)) item.skip_ad = true;
+    else if (isAd(el)) item.ad = true;
+    if (inDialog(el)) item.in_dialog = true;
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
     if (el.checked !== undefined && ['checkbox','radio'].includes(el.type)) item.checked = !!el.checked;
     if (tag === 'select') item.options = Array.from(el.options).slice(0, 25).map(o => text(o.text, 60));
@@ -80,11 +105,13 @@ _SNAPSHOT_JS = r"""
     /(verification code|enter the code|one-time (pass)?code|two-step verification|2-step verification|authenticator app)/.test(lower);
   const captchaFrame = Array.from(document.querySelectorAll('iframe')).some(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || '') && visible(f));
   const captcha = captchaFrame || /(verify you are human|i'?m not a robot|complete the captcha|security check to continue)/.test(lower);
+  const modal = Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]')).some(visible);
+  const consent = /(we use cookies|cookie (settings|preferences|policy|consent)|accept (all )?cookies|manage (cookie|consent)|your privacy choices|consent to (our|the) use)/.test(lower);
   const secWarn = location.protocol === 'chrome-error:' || /(your connection is not private|privacy error|deceptive site ahead|dangerous site|err_cert)/.test(lower);
   return {
     url: location.href, title: document.title, text: bodyText,
     headings: Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible).slice(0, 15).map(h => text(h.innerText, 100)),
-    elements: out, signals: { login_form: pw, two_factor: otp, captcha, security_warning: secWarn },
+    elements: out, signals: { login_form: pw, two_factor: otp, captcha, security_warning: secWarn, modal_open: modal, consent_banner: consent },
     scroll: { y: Math.round(scrollY), height: Math.round(document.documentElement.scrollHeight), viewport: innerHeight },
   };
 }
@@ -110,6 +137,12 @@ class PageElement:
             bits.append("options=" + "|".join(self.attrs["options"][:10]))
         if self.attrs.get("sensitive"):
             bits.append("SENSITIVE")
+        if self.attrs.get("ad"):
+            bits.append("AD/SPONSORED(never click)")
+        if self.attrs.get("skip_ad"):
+            bits.append("SKIP-AD(allowed)")
+        if self.attrs.get("in_dialog"):
+            bits.append("in-dialog")
         return " ".join(str(b) for b in bits)
 
 
@@ -137,6 +170,11 @@ class PageSnapshot:
         if self.headings:
             lines.append("Headings: " + " | ".join(self.headings))
         lines.append(f"Scroll: {self.scroll.get('y', 0)}/{self.scroll.get('height', 0)}")
+        notes = [n for n, on in (("a dialog/overlay is open — deal with it first", self.signals.get("modal_open")),
+                                 ("a cookie/consent banner is shown — prefer rejecting non-essential cookies",
+                                  self.signals.get("consent_banner"))) if on]
+        if notes:
+            lines.append("Page notes: " + "; ".join(notes))
         lines.append("Interactive elements:")
         lines += [e.describe() for e in self.elements[:max_elements]] or ["(none)"]
         lines.append("Visible text (truncated):")

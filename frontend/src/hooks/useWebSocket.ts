@@ -170,6 +170,13 @@ export function useWebSocket(sessionId: string | null) {
     [send],
   );
 
+  /** Continue a remembered, unfinished task from its saved checkpoint. */
+  const sendResumeTask = useCallback(
+    (taskId: string, instruction: string) =>
+      send({ type: 'chat_message', content: `Continue: ${instruction.slice(0, 200)}`, resume_task_id: taskId }),
+    [send],
+  );
+
   /** Text or voice reply bound to one exact intervention. */
   const sendInterventionResponse = useCallback(
     (interventionId: string, taskId: string, text: string, channel: 'text' | 'voice') => {
@@ -286,5 +293,5 @@ export function useWebSocket(sessionId: string | null) {
     };
   }, [sessionId, handleEvent]); // handleEvent has stable identity (empty deps)
 
-  return { sendMessage, sendInterventionResponse, sendCancelTask, sendBrowserConnect, sendBrowserClose };
+  return { sendMessage, sendInterventionResponse, sendCancelTask, sendBrowserConnect, sendBrowserClose, sendResumeTask };
 }

@@ -15,7 +15,16 @@ function App() {
   // There must be exactly one socket per dashboard/session. Both ChatPanel and
   // TimelinePanel need to send messages, but the server intentionally keeps a
   // single live connection per session to prevent duplicated event delivery.
-  const { sendMessage, sendInterventionResponse, sendCancelTask } = useWebSocket(activeSessionId);
+  const { sendMessage, sendInterventionResponse, sendCancelTask, sendResumeTask } = useWebSocket(activeSessionId);
+  const resumeTask = (taskId: string, instruction: string) => {
+    if (!activeSessionId) return;
+    useAppStore.getState().addMessage(activeSessionId, {
+      id: `temp-user-${Date.now()}`, session_id: activeSessionId, role: 'user',
+      content: `Continue: ${instruction.slice(0, 200)}`, created_at: new Date().toISOString(),
+    });
+    useAppStore.getState().setActiveTab('timeline');
+    sendResumeTask(taskId, instruction);
+  };
 
   return (
     <div className="app-shell">
@@ -75,7 +84,7 @@ function App() {
       />
 
       {/* Right: Timeline / Execution Panel */}
-      <TimelinePanel />
+      <TimelinePanel onResumeTask={resumeTask} />
     </div>
   );
 }

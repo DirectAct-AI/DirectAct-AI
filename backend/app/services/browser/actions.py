@@ -90,6 +90,20 @@ class ReadAction(_Base):
     ref: Optional[str] = Field(default=None, pattern=_REF_PATTERN)
 
 
+class ReadDocumentAction(_Base):
+    """Read a PDF/HTML/text document (current tab when url is omitted) with page references."""
+    action: Literal["read_document"]
+    url: Optional[str] = Field(default=None, max_length=2000)
+    pages: Optional[str] = Field(default=None, max_length=50)      # e.g. "1-3,7"
+    query: Optional[str] = Field(default=None, max_length=300)     # what to look for
+
+
+class DownloadAction(_Base):
+    """Click an element that starts a file download and keep the file as a task artifact."""
+    action: Literal["download"]
+    ref: str = Field(pattern=_REF_PATTERN)
+
+
 class NewTabAction(_Base):
     action: Literal["new_tab"]
     url: Optional[str] = None
@@ -127,7 +141,7 @@ class FailAction(_Base):
 
 BrowserAction = Annotated[
     Union[NavigateAction, ClickAction, TypeAction, SelectAction, CheckAction, PressAction, ScrollAction,
-          ReadAction, NewTabAction, SwitchTabAction, GoBackAction, WaitAction, AskUserAction, DoneAction, FailAction],
+          ReadAction, ReadDocumentAction, DownloadAction, NewTabAction, SwitchTabAction, GoBackAction, WaitAction, AskUserAction, DoneAction, FailAction],
     Field(discriminator="action"),
 ]
 _ADAPTER = TypeAdapter(BrowserAction)
@@ -141,6 +155,8 @@ ACTION_SCHEMA_HELP = """Respond with ONE JSON object, one of:
 {"action":"press","key":"Enter|Tab|Escape|ArrowDown|ArrowUp|PageDown|PageUp|Space","reason":"…"}
 {"action":"scroll","direction":"down|up|top|bottom","reason":"…"}
 {"action":"read","ref":"e3"(optional),"reason":"…"}
+{"action":"read_document","url":"optional, default current tab","pages":"optional e.g. 1-3","query":"what to look for"}
+{"action":"download","ref":"e5","reason":"element that starts the file download"}
 {"action":"new_tab","url":"https://…"(optional)} | {"action":"switch_tab","index":0} | {"action":"go_back"}
 {"action":"wait","seconds":2,"for_text":"optional text to wait for"}
 {"action":"ask_user","question":"what you need from the user"}
@@ -174,6 +190,7 @@ class ActionResult(BaseModel):
     detail: str = ""
     page: Any = None            # page to continue on (tabs may change)
     text: Optional[str] = None  # read output
+    artifact: Optional[dict] = None  # document/download metadata for memory
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -181,8 +198,19 @@ class ActionResult(BaseModel):
 class BrowserActionExecutor:
     """Executes typed actions on a Playwright page. Never closes pages or the browser."""
 
-    def __init__(self, timeout_ms: int = 15000) -> None:
+    def __init__(self, timeout_ms: int = 15000, artifact_root: Optional[str] = None) -> None:
         self.timeout_ms = timeout_ms
+        self.artifact_root = artifact_root
+
+    def _artifact_dir(self, owner: Optional[tuple]) -> str:
+        import os
+        from app.core.config import settings
+        root = self.artifact_root or os.path.join(os.path.expanduser(settings.browser_data_dir), "artifacts")
+        user, task = (owner or ("anonymous", "task"))
+        safe = lambda s: re.sub(r"[^A-Za-z0-9_-]", "_", str(s))[:64] or "x"  # noqa: E731
+        path = os.path.join(root, safe(user), safe(task))
+        os.makedirs(path, exist_ok=True)
+        return path
 
     def _locator(self, page: Any, ref: str):
         return page.locator(f'[{REF_ATTR}="{ref}"]').first
@@ -193,8 +221,13 @@ class BrowserActionExecutor:
             raise ActionError(ActionErrorKind.ELEMENT_NOT_FOUND, f"Element {ref} is no longer on the page")
         return loc
 
-    async def execute(self, action: Any, page: Any, tabs: Optional[list[Any]] = None) -> ActionResult:
+    async def execute(self, action: Any, page: Any, tabs: Optional[list[Any]] = None,
+                      owner: Optional[tuple] = None) -> ActionResult:
         try:
+            if action.action == "read_document":
+                return await self._read_document(action, page)
+            if action.action == "download":
+                return await self._download(action, page, owner)
             return await self._execute(action, page, tabs or [])
         except ActionError:
             raise
@@ -212,6 +245,74 @@ class BrowserActionExecutor:
             else:
                 kind = ActionErrorKind.BROWSER_ERROR
             raise ActionError(kind, msg) from exc
+
+    async def _read_document(self, action: Any, page: Any) -> ActionResult:
+        from app.services.browser.documents import DocumentError, MAX_DOCUMENT_BYTES, extract_document
+        url = (action.url or page.url or "").strip()
+        if not re.match(r"^https?://", url, re.I):
+            raise ActionError(ActionErrorKind.INVALID_TARGET, f"Cannot read a document from '{url[:80]}'")
+        verdict = security_guard.scan_url(url)
+        if not verdict.allowed:
+            raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, verdict.reason)
+        # Fetched through the browser context: the user's own authorized session is
+        # used by Chrome; DirectAct never reads or stores cookies.
+        resp = await page.context.request.get(url, timeout=30000, max_redirects=5)
+        if resp.status >= 400:
+            raise ActionError(ActionErrorKind.NAVIGATION_FAILED, f"{url} answered HTTP {resp.status}")
+        length = int(resp.headers.get("content-length") or 0)
+        if length > MAX_DOCUMENT_BYTES:
+            raise ActionError(ActionErrorKind.INVALID_TARGET, "Document is too large to read (over 25 MB)")
+        body = await resp.body()
+        try:
+            doc = extract_document(body, resp.headers.get("content-type"), url.split("?")[0])
+        except DocumentError as exc:
+            raise ActionError(ActionErrorKind.INVALID_TARGET, str(exc)) from exc
+        text = doc.passages(action.query, action.pages)
+        name = url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "document"
+        return ActionResult(
+            detail=f"Read {doc.kind.upper()} '{doc.title or name}' ({doc.page_count} page(s))", page=page, text=text,
+            artifact={"kind": "document", "filename": name, "title": doc.title, "source_url": url,
+                      "storage_path": None, "sha256": doc.sha256, "size": doc.size, "mime": doc.kind,
+                      "page_count": doc.page_count, "content": doc.tagged_text()})
+
+    async def _download(self, action: Any, page: Any, owner: Optional[tuple]) -> ActionResult:
+        import hashlib
+        import os
+        from app.services.browser.documents import (
+            DocumentError, extract_document, is_dangerous_filename, safe_filename,
+        )
+        loc = await self._require(page, action.ref)
+        await loc.scroll_into_view_if_needed(timeout=self.timeout_ms)
+        async with page.expect_download(timeout=60000) as info:
+            await loc.click(timeout=self.timeout_ms)
+        download = await info.value
+        name = safe_filename(download.suggested_filename)
+        if is_dangerous_filename(name):
+            await download.cancel()
+            raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                              f"Refused to keep '{name}': executable/installer files are never downloaded by the agent")
+        folder = self._artifact_dir(owner)
+        target = os.path.join(folder, name)
+        base, ext = os.path.splitext(target)
+        n = 1
+        while os.path.exists(target):
+            target = f"{base} ({n}){ext}"
+            n += 1
+        await download.save_as(target)
+        with open(target, "rb") as fh:
+            data = fh.read()
+        art = {"kind": "download", "filename": os.path.basename(target), "source_url": download.url,
+               "storage_path": target, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+               "mime": None, "page_count": None, "content": None, "title": ""}
+        text = None
+        try:
+            doc = extract_document(data, None, name)
+            art.update(mime=doc.kind, page_count=doc.page_count, title=doc.title, content=doc.tagged_text())
+            text = doc.passages(None, None, max_chars=3000)
+        except DocumentError:
+            pass  # not a readable document type — kept as a file reference only
+        return ActionResult(detail=f"Downloaded {art['filename']} ({len(data)} bytes)", page=page, text=text,
+                            artifact=art)
 
     async def _execute(self, action: Any, page: Any, tabs: list[Any]) -> ActionResult:
         t = self.timeout_ms

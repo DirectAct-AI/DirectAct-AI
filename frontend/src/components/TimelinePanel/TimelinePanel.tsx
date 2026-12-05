@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   Clock, AlertTriangle, Activity, CheckCircle,
   XCircle, Zap, Shield, Eye, EyeOff, Lock, Loader2,
-  ChevronRight, RefreshCw, Globe,
+  ChevronRight, RefreshCw, Globe, History,
 } from 'lucide-react';
 import { useAppStore } from '../../store/appStore';
 import { fetchActions } from '../../lib/api';
 import { ViewportPanel } from '../ViewportPanel/ViewportPanel';
+import { HistoryPanel } from '../HistoryPanel/HistoryPanel';
 import type { ActionLog } from '../../types';
 import type { RiskLevel, GuardCheckName } from '../../types/events';
 import { GUARD_CHECK_LABELS, RISK_LEVEL_COLORS } from '../../types/events';
@@ -20,6 +21,7 @@ const TABS = [
   { id: 'browser' as const, label: 'Browser', Icon: Globe },
   { id: 'security' as const, label: 'Security', Icon: Shield },
   { id: 'threats' as const, label: 'Threats', Icon: AlertTriangle },
+  { id: 'history' as const, label: 'History', Icon: History },
 ];
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -70,7 +72,7 @@ const ConnectionStatus: React.FC<{ status: string }> = ({ status }) => {
 // Main Panel
 // ──────────────────────────────────────────────────────────────────────────────
 
-export const TimelinePanel: React.FC = () => {
+export const TimelinePanel: React.FC<{ onResumeTask?: (taskId: string, instruction: string) => void }> = ({ onResumeTask }) => {
   const {
     activeTab, setActiveTab,
     actions,
@@ -161,6 +163,9 @@ export const TimelinePanel: React.FC = () => {
           <div style={{ height: '100%', minHeight: 360 }}>
             <ViewportPanel />
           </div>
+        )}
+        {activeTab === 'history' && (
+          <HistoryPanel onResumeTask={(id, instr) => onResumeTask?.(id, instr)} />
         )}
         {activeTab === 'security' && (
           <SecurityTab checks={securityChecks} auditLog={auditLog} />

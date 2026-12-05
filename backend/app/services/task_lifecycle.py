@@ -97,6 +97,25 @@ class TaskLifecycleManager:
         self._runners: dict[str, asyncio.Task] = {}
         self._cancel_hooks: list[Callable[[str, str], Awaitable[None]]] = []
         self._emitter: Emitter = emitter or _default_emitter
+        self._observers: list[Callable[[str, TaskRecord, dict], None]] = []
+
+    def add_observer(self, observer: Callable[[str, "TaskRecord", dict], None]) -> None:
+        """Synchronous observer called as ``observer(event, record, data)`` for
+        events "created", "state" and "checkpoint". Used by persistent memory;
+        an observer failure never affects the task."""
+        if observer not in self._observers:
+            self._observers.append(observer)
+
+    def remove_observer(self, observer) -> None:
+        if observer in self._observers:
+            self._observers.remove(observer)
+
+    def _notify(self, event: str, record: "TaskRecord", data: dict) -> None:
+        for obs in list(self._observers):
+            try:
+                obs(event, record, data)
+            except Exception:
+                logger.exception("Task observer failed")
 
     # ── configuration ────────────────────────────────────────────────────────
     def set_emitter(self, emitter: Emitter) -> None:
@@ -130,6 +149,7 @@ class TaskLifecycleManager:
         record.history.append((record.state.value, "created", record.created_at))
         self._tasks[record.task_id] = record
         self._prune()
+        self._notify("created", record, {})
         return record
 
     async def transition(self, task_id: str, new_state: TaskState, reason: Optional[str] = None) -> TaskRecord:
@@ -143,6 +163,7 @@ class TaskLifecycleManager:
         if new_state in (TaskState.FAILED, TaskState.TERMINATED, TaskState.CANCELLED) and reason:
             record.error = reason
         logger.info("Task %s: %s → %s%s", task_id[:8], old.value, new_state.value, f" ({reason})" if reason else "")
+        self._notify("state", record, {"old": old.value, "new": new_state.value, "reason": reason})
         await self._emit_state(record, old, reason)
         if new_state in TERMINAL_STATES:
             self._runners.pop(task_id, None)
@@ -153,6 +174,7 @@ class TaskLifecycleManager:
         record = self.require(task_id)
         record.checkpoint.update(data)
         record.updated_at = datetime.utcnow()
+        self._notify("checkpoint", record, dict(data))
         return record.checkpoint
 
     def attach_runner(self, task_id: str, runner: asyncio.Task) -> None:
