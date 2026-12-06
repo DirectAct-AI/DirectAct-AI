@@ -10,6 +10,10 @@ describe('socket event handling', () => {
     handleEvent({ type: 'task_step_started', task_id: 't1', step_index: 1, command_type: 'navigate', description: 'open shop.test' }, 'sid', s());
     handleEvent({ type: 'task_step_completed', task_id: 't1', step_index: 1, command_type: 'navigate', success: true, output_summary: 'Opened' }, 'sid', s());
     expect(s().tasks.t1.steps[1].status).toBe('done');
+    handleEvent({ type: 'task_plan', task_id: 't1', goal: 'Buy shoes', steps: ['search', 'compare'], prepared_content: { note: 'hi' }, needs_approval: ['pay'] }, 'sid', s());
+    expect(s().tasks.t1.plan.steps).toEqual(['search', 'compare']);
+    expect(s().tasks.t1.plan.prepared.note).toBe('hi');
+    expect(s().tasks.t1.steps[1].status).toBe('done');
     handleEvent({ type: 'intervention_requested', task_id: 't1', intervention_id: 'i1', kind: 'confirmation', title: 'Confirm', message: 'ok?', options: ['Approve', 'Deny'], allow_free_text: false, timeout_seconds: 120, created_at: 'x', deadline_at: 'y' }, 'sid', s());
     expect(s().interventions.i1.session_id).toBe('sid');
     handleEvent({ type: 'task_state_changed', task_id: 't1', state: 'cancelled', reason: 'Declined' }, 'sid', s());

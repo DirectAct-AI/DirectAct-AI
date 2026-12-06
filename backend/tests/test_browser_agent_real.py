@@ -73,7 +73,7 @@ async def page():
 
 
 def ref(prompt, name):
-    m = re.search(r"\[(e\d+)\] \w+ \"" + re.escape(name), prompt)
+    m = re.search(r"\[(e\d+)\] [\w-]+ \"" + re.escape(name), prompt)
     assert m, f"element '{name}' not found in prompt"
     return m.group(1)
 
@@ -90,6 +90,8 @@ class ScriptedLLM:
 
     async def complete_json(self, prompt):
         self.prompts.append(prompt)
+        if prompt.startswith("You analyse a user's request"):
+            return self.brief(prompt) if callable(getattr(self, "brief", None)) else {}
         if prompt.startswith("You verify"):
             ok = self.verify(prompt)
             return {"complete": ok, "evidence": "seen on page" if ok else "", "missing": "" if ok else "not seen"}
@@ -187,7 +189,7 @@ async def test_approval_is_single_use_for_repeated_consequential_actions(page, s
 async def test_page_instructions_are_fenced_as_untrusted(page, site):
     llm = ScriptedLLM([lambda p: {"action": "done", "summary": "ok"}], verify=lambda p: True)
     await run_agent(page, llm, [], start_url=site + "/contact")
-    planner = llm.prompts[0]
+    planner = next(p for p in llm.prompts if p.startswith("You are the planner"))
     assert "<untrusted_page>" in planner and "</untrusted_page>" in planner
     assert planner.index("TASK:") < planner.index("<untrusted_page>")
 

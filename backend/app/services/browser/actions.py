@@ -52,8 +52,30 @@ class ClickAction(_Base):
 class TypeAction(_Base):
     action: Literal["type"]
     ref: str = Field(pattern=_REF_PATTERN)
-    text: str = Field(max_length=2000)
+    text: str = Field(max_length=8000)
     submit: bool = False            # press Enter afterwards
+
+
+class FormField(BaseModel):
+    """One field of a fill_form step: text for inputs/editors, option for dropdowns, checked for boxes."""
+    ref: str = Field(pattern=_REF_PATTERN)
+    value: Optional[str] = Field(default=None, max_length=8000)
+    option: Optional[str] = Field(default=None, max_length=200)
+    checked: Optional[bool] = None
+    model_config = {"extra": "ignore"}
+
+
+class FillFormAction(_Base):
+    """Fill several fields of the current page in one step (never submits). Each value is read back."""
+    action: Literal["fill_form"]
+    fields: list[FormField] = Field(min_length=1, max_length=30)
+
+
+class UploadAction(_Base):
+    """Attach a file that Direct Act already holds for this user (downloaded earlier) to a file input."""
+    action: Literal["upload"]
+    ref: str = Field(pattern=_REF_PATTERN)
+    file: str = Field(min_length=1, max_length=255)
 
 
 class SelectAction(_Base):
@@ -140,7 +162,7 @@ class FailAction(_Base):
 
 
 BrowserAction = Annotated[
-    Union[NavigateAction, ClickAction, TypeAction, SelectAction, CheckAction, PressAction, ScrollAction,
+    Union[NavigateAction, ClickAction, TypeAction, FillFormAction, UploadAction, SelectAction, CheckAction, PressAction, ScrollAction,
           ReadAction, ReadDocumentAction, DownloadAction, NewTabAction, SwitchTabAction, GoBackAction, WaitAction, AskUserAction, DoneAction, FailAction],
     Field(discriminator="action"),
 ]
@@ -150,6 +172,8 @@ ACTION_SCHEMA_HELP = """Respond with ONE JSON object, one of:
 {"action":"navigate","url":"https://…","reason":"…"}
 {"action":"click","ref":"e12","reason":"…"}
 {"action":"type","ref":"e7","text":"…","submit":false,"reason":"…"}
+{"action":"fill_form","fields":[{"ref":"e7","value":"text"},{"ref":"e9","option":"visible option"},{"ref":"e4","checked":true}],"reason":"fill several fields at once (never submits)"}
+{"action":"upload","ref":"e11","file":"<one of the AVAILABLE FILES>","reason":"…"}
 {"action":"select","ref":"e9","option":"<visible option text>","reason":"…"}
 {"action":"check","ref":"e4","checked":true,"reason":"…"}
 {"action":"press","key":"Enter|Tab|Escape|ArrowDown|ArrowUp|PageDown|PageUp|Space","reason":"…"}
@@ -329,6 +353,8 @@ class BrowserActionExecutor:
                 return await self._read_document(action, page, frozenset(intended_hosts))
             if action.action == "download":
                 return await self._download(action, page, owner)
+            if action.action == "upload":
+                return await self._upload(action, page, owner)
             return await self._execute(action, page, tabs or [])
         except ActionError:
             raise
@@ -346,6 +372,56 @@ class BrowserActionExecutor:
             else:
                 kind = ActionErrorKind.BROWSER_ERROR
             raise ActionError(kind, msg) from exc
+
+    async def _fill_field(self, page: Any, f: Any) -> str:
+        """Fill one field according to what the element really is; report the verified value."""
+        t = self.timeout_ms
+        try:
+            loc = await self._require(page, f.ref)
+            info = await loc.evaluate("el => ({tag: el.tagName.toLowerCase(), type: (el.type || '').toLowerCase(), "
+                                      "role: el.getAttribute('role') || ''})")
+            if info["tag"] == "select" or (f.option is not None and f.value is None):
+                option = f.option if f.option is not None else (f.value or "")
+                try:
+                    await loc.select_option(label=option, timeout=t)
+                except Exception:
+                    await loc.select_option(value=option, timeout=t)
+                return f"selected '{option[:60]}'"
+            if info["type"] in ("checkbox", "radio") or info["role"] in ("checkbox", "radio", "switch") \
+                    or (f.checked is not None and f.value is None):
+                want = True if f.checked is None else bool(f.checked)
+                if info["type"] in ("checkbox", "radio"):
+                    await loc.set_checked(want, timeout=t)
+                else:
+                    state = (await loc.get_attribute("aria-checked")) == "true"
+                    if state != want:
+                        await loc.click(timeout=t)
+                return "checked" if want else "unchecked"
+            if f.value is None:
+                return "FAILED: no value given"
+            await loc.scroll_into_view_if_needed(timeout=t)
+            await loc.fill(f.value, timeout=t)
+            return await _verify_value(loc, f.value)
+        except ActionError as err:
+            return f"FAILED: {err}"
+        except Exception as exc:
+            return "FAILED: " + str(exc).splitlines()[0][:160]
+
+    async def _upload(self, action: Any, page: Any, owner: Optional[tuple]) -> ActionResult:
+        path = resolve_user_file(owner, action.file, self.artifact_root)
+        if path is None:
+            raise ActionError(ActionErrorKind.INVALID_TARGET,
+                              f"'{action.file}' is not one of the files Direct Act holds for you")
+        loc = await self._require(page, action.ref)
+        if (await loc.evaluate("el => (el.type || '').toLowerCase()")) != "file":
+            async with page.expect_file_chooser(timeout=self.timeout_ms) as fc:
+                await loc.click(timeout=self.timeout_ms)
+            chooser = await fc.value
+            await chooser.set_files(path)
+        else:
+            await loc.set_input_files(path, timeout=self.timeout_ms)
+        import os
+        return ActionResult(detail=f"Attached {os.path.basename(path)}", page=page)
 
     async def _read_document(self, action: Any, page: Any, intended_hosts=frozenset()) -> ActionResult:
         from app.services.browser.documents import DocumentError, MAX_DOCUMENT_BYTES, extract_document_async
@@ -451,9 +527,17 @@ class BrowserActionExecutor:
         if kind == "type":
             loc = await self._require(page, action.ref)
             await loc.fill(action.text, timeout=t)
+            check = await _verify_value(loc, action.text)
             if action.submit:
                 await loc.press("Enter", timeout=t)
-            return ActionResult(detail=f"Typed into {action.ref}", page=page)
+            return ActionResult(detail=f"Typed into {action.ref} ({check})", page=page)
+        if kind == "fill_form":
+            notes = []
+            for f in action.fields:
+                notes.append(f"{f.ref}: " + await self._fill_field(page, f))
+            problems = [n for n in notes if "MISMATCH" in n or "FAILED" in n]
+            detail = f"Filled {len(action.fields) - len(problems)}/{len(action.fields)} field(s): " + "; ".join(notes)
+            return ActionResult(detail=detail[:1500], page=page)
         if kind == "select":
             loc = await self._require(page, action.ref)
             try:
@@ -508,6 +592,64 @@ class BrowserActionExecutor:
                 await asyncio.sleep(action.seconds)
             return ActionResult(detail="Waited", page=page)
         raise ActionError(ActionErrorKind.INVALID_TARGET, f"'{kind}' is not an executable action")
+
+
+async def _verify_value(loc: Any, intended: str) -> str:
+    """Read a field back after filling it (inputs, textareas and rich-text editors)."""
+    try:
+        actual = await loc.evaluate(
+            "el => ('value' in el && ['INPUT','TEXTAREA','SELECT'].includes(el.tagName)) ? el.value : el.innerText")
+    except Exception:
+        return "value not verifiable"
+    norm = lambda s: " ".join(str(s or "").split()).lower()  # noqa: E731
+    a, b = norm(actual), norm(intended)
+    if a == b or (b and b in a):
+        return "value verified"
+    if not a:
+        return "MISMATCH: the field is empty after typing"
+    return f"MISMATCH: the field now shows “{str(actual)[:120]}”"
+
+
+def user_files_root(owner: Optional[tuple], artifact_root: Optional[str] = None) -> Optional[str]:
+    import os
+    from app.core.config import settings
+    root = artifact_root or os.path.join(os.path.expanduser(settings.browser_data_dir), "artifacts")
+    user = (owner or ("anonymous",))[0]
+    folder = os.path.join(root, re.sub(r"[^A-Za-z0-9_-]", "_", str(user))[:64] or "x")
+    return folder if os.path.isdir(folder) else None
+
+
+def list_user_files(owner: Optional[tuple], artifact_root: Optional[str] = None, limit: int = 20) -> list[str]:
+    """File names Direct Act holds for this user (their own downloads only), newest first."""
+    import os
+    folder = user_files_root(owner, artifact_root)
+    if not folder:
+        return []
+    found = []
+    for root, _dirs, files in os.walk(folder, followlinks=False):
+        for f in files:
+            p = os.path.join(root, f)
+            if os.path.isfile(p) and not os.path.islink(p):
+                found.append((os.path.getmtime(p), f))
+    return [f for _, f in sorted(found, reverse=True)[:limit]]
+
+
+def resolve_user_file(owner: Optional[tuple], name: str, artifact_root: Optional[str] = None) -> Optional[str]:
+    """Resolve a bare file name inside this user's own artifact folder only (no paths, no links)."""
+    import os
+    folder = user_files_root(owner, artifact_root)
+    base = os.path.basename(name or "")
+    if not folder or not base or base != name or base in (".", ".."):
+        return None
+    best = None
+    real_root = os.path.realpath(folder)
+    for root, _dirs, files in os.walk(folder, followlinks=False):
+        if base in files:
+            p = os.path.join(root, base)
+            if os.path.isfile(p) and not os.path.islink(p) and os.path.realpath(p).startswith(real_root + os.sep):
+                if best is None or os.path.getmtime(p) > os.path.getmtime(best):
+                    best = p
+    return best
 
 
 def settings_quota_bytes() -> int:

@@ -39,6 +39,17 @@ export function handleEvent(evt, sid, store = useApp.getState()) {
         ...(evt.instruction ? { instruction: evt.instruction } : {}),
       });
       break;
+    case 'task_plan':
+      // What the agent understood and prepared before acting (goal, steps, content it wrote).
+      store.upsertTask(evt.task_id, {
+        session_id: sid,
+        plan: {
+          goal: evt.goal ?? '', outcome: evt.final_outcome ?? '', steps: Array.isArray(evt.steps) ? evt.steps : [],
+          prepared: evt.prepared_content && typeof evt.prepared_content === 'object' ? evt.prepared_content : {},
+          approvals: Array.isArray(evt.needs_approval) ? evt.needs_approval : [],
+        },
+      });
+      break;
     case 'task_step_started':
     case 'task_step_completed':
       store.applyStep({ ...evt, session_id: sid });

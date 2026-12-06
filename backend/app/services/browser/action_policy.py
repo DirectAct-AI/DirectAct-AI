@@ -54,7 +54,8 @@ _CONSEQUENTIAL = [
     ("money", r"\b(transfer|withdraw|send money|request money)\b"),
     ("account", r"\b(change|update|reset) (password|email|phone|security|2fa|two.factor)\b|\b(deactivate|close|delete) (account|profile)\b|\b(sign|log) ?out\b|\blogout\b"),
     ("agreement", r"\b(i agree|accept (all|terms)|agree and continue|sign (the )?(contract|agreement))\b"),
-    ("confirm", r"\b(confirm|submit|finish|complete (order|purchase|payment))\b"),
+    ("confirm", r"\b(confirm|submit|finish|complete (order|purchase|payment|registration|booking|application|"
+                r"enrol?ment|sign ?up)|register now|apply now|submit application|send application)\b"),
 ]
 _CONSEQUENTIAL_RE = [(cat, re.compile(rx, re.I)) for cat, rx in _CONSEQUENTIAL]
 _RISKY_URL_RE = re.compile(r"/(logout|signout|sign-out|log-out|delete|unsubscribe|checkout/(place|confirm))\b", re.I)
@@ -73,6 +74,19 @@ def _is_sensitive_field(el: Optional[PageElement]) -> bool:
     ac = str(el.attrs.get("autocomplete", "")).lower()
     return bool(el.attrs.get("sensitive")) or str(el.attrs.get("type", "")).lower() == "password" \
         or any(ac.startswith(p) for p in _SENSITIVE_AUTOCOMPLETE)
+
+
+_NOT_A_SUBMISSION_RE = re.compile(r"\b(sign ?in|log ?in|next|continue|search|go|find|filter|apply filters?)\b", re.I)
+
+
+def _submits_data_form(el: PageElement) -> bool:
+    """A submit control of a form with two or more data fields (registration, application, contact …).
+    Sign-in steps, search and filter forms are not consequential submissions."""
+    try:
+        n = int(el.attrs.get("submits") or 0)
+    except (TypeError, ValueError):
+        return False
+    return n >= 2 and not _NOT_A_SUBMISSION_RE.search(el.name or "")
 
 
 def _consequential_category(text: str) -> Optional[str]:
@@ -114,6 +128,24 @@ def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str
                               f"'{element.name or element.ref}' is an advertisement or sponsored link; ads are never clicked",
                               "ad")
 
+    if kind == "fill_form":
+        for f in getattr(action, "fields", []) or []:
+            el = snapshot.element(f.ref)
+            if el is not None and el.attrs.get("ad") and not el.attrs.get("skip_ad"):
+                return PolicyDecision(PolicyLevel.DENY, f"'{el.name or el.ref}' is an advertisement; ads are never used",
+                                      "ad")
+            if _is_sensitive_field(el):
+                return PolicyDecision(PolicyLevel.USER_ONLY,
+                                      f"'{el.name or el.ref}' holds a password, payment card or one-time code; "
+                                      "DirectAct never types those.", "credentials")
+        return PolicyDecision(PolicyLevel.ALLOW, "filling ordinary fields (nothing is submitted)")
+
+    if kind == "upload":
+        name = element.name if element else getattr(action, "ref", "")
+        return PolicyDecision(PolicyLevel.CONFIRM,
+                              f"Attaching '{getattr(action, 'file', '')}' to '{name}' gives this website a copy of the "
+                              "file", "upload")
+
     if kind == "type":
         if _is_sensitive_field(element):
             return PolicyDecision(PolicyLevel.USER_ONLY,
@@ -142,9 +174,16 @@ def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str
 
     if kind in ("click", "check", "select"):
         cat = _consequential_category(_element_text(element))
+        if cat == "send" and element is not None and element.role == "link" and element.attrs.get("href") \
+                and not _RISKY_URL_RE.search(str(element.attrs.get("href"))):
+            cat = None      # a "Reply"/"Forward" LINK only opens a composer; the later Send button is confirmed
         if cat:
             label = element.name if element else getattr(action, "ref", "")
             return PolicyDecision(PolicyLevel.CONFIRM, f"'{label}' looks like a {cat} action with external effect", cat)
+        if kind == "click" and element is not None and _submits_data_form(element):
+            return PolicyDecision(PolicyLevel.CONFIRM,
+                                  f"'{element.name or element.ref}' submits a form with {element.attrs.get('submits')} "
+                                  "fields to the website", "confirm")
         return PolicyDecision(PolicyLevel.ALLOW, "ordinary interaction")
 
     if kind == "press":

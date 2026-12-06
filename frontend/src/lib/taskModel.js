@@ -11,6 +11,7 @@ const STEP_PHASE = {
   click: 'Acting on the page', type: 'Typing', select: 'Choosing an option', check: 'Setting an option',
   press: 'Pressing a key', scroll: 'Looking through the page', read: 'Reading the page',
   read_document: 'Reading the document', download: 'Downloading a file', wait: 'Waiting for the page',
+  fill_form: 'Filling in the form', upload: 'Attaching a file',
 };
 
 export function stepPhase(commandType) {

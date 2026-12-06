@@ -40,6 +40,8 @@ export const TaskTracker = memo(function TaskTracker({ task, compact = false }) 
         <p className="mt-3 rounded-ctl bg-raised px-3 py-2 text-[13px] text-muted">{task.reason}</p>
       )}
 
+      {task.plan && !compact && <TaskPlan plan={task.plan} />}
+
       {shown.length > 0 && (
         <ol className="trace mt-4 space-y-3" aria-label="Steps">
           {compact && steps.length > shown.length && (
@@ -68,3 +70,35 @@ export const TaskTracker = memo(function TaskTracker({ task, compact = false }) 
     </div>
   );
 });
+
+/** The agent's own understanding of the request: goal, plan and any content it wrote (shown as plain text). */
+function TaskPlan({ plan }) {
+  const prepared = Object.entries(plan.prepared || {}).filter(([, v]) => typeof v === 'string' && v.trim());
+  const steps = (plan.steps || []).filter((s) => typeof s === 'string' && s.trim());
+  if (!plan.goal && !steps.length && !prepared.length) return null;
+  return (
+    <details className="mt-3 rounded-ctl bg-raised px-3 py-2 text-[13px]">
+      <summary className="cursor-pointer select-none font-medium">Plan{plan.goal ? `: ${plan.goal}` : ''}</summary>
+      {plan.outcome && <p className="mt-2 text-muted">Finished when: {plan.outcome}</p>}
+      {steps.length > 0 && (
+        <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-muted">
+          {steps.map((s, i) => <li key={i} className="break-words">{s}</li>)}
+        </ol>
+      )}
+      {prepared.length > 0 && (
+        <div className="mt-2 space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-faint">Content I prepared</p>
+          {prepared.map(([k, v]) => (
+            <div key={k}>
+              <p className="text-[12px] font-medium">{k}</p>
+              <p className="whitespace-pre-wrap break-words text-muted">{v}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {plan.approvals?.length > 0 && (
+        <p className="mt-2 text-[12px] text-faint">I will ask before: {plan.approvals.join('; ')}</p>
+      )}
+    </details>
+  );
+}

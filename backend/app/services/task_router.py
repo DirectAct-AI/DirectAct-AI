@@ -110,6 +110,41 @@ _QUERY_KEYWORDS = [
 ]
 
 
+_FILE_EXTENSIONS = {
+    "pdf", "doc", "docx", "txt", "csv", "xls", "xlsx", "ppt", "pptx", "png", "jpg", "jpeg", "gif", "zip", "json",
+    "md", "py", "js", "html", "htm", "mp3", "mp4", "wav", "rtf", "odt", "svg", "xml",
+}
+# Host-like tokens: not part of an e-mail address (no "@" before/after) and not a file name (report.pdf).
+_SITE_RE = re.compile(
+    r"https?://[^\s<>\"']+"
+    r"|(?<![@\w.-])www\.[^\s<>\"']+"
+    r"|(?<![@\w.-])[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(?:/[^\s<>\"']*)?(?![@\w-])",
+    re.I,
+)
+_IMPERATIVE_OPERATION_RE = re.compile(
+    r"(?:^|[.;!?]\s*|\b(?:please|and|then|also|can you|could you|i want you to|go ahead and)\s+)"
+    r"(?:send|e-?mail|reply|respond|forward|post|publish|upload|download|submit|register|enrol|enroll|apply|"
+    r"sign\s*up|subscribe|unsubscribe|update|change|cancel|reschedule|renew|pay|transfer|compose|draft)\b",
+    re.I,
+)
+
+
+def _first_site_address(text: str):
+    """The first web address the user typed (e-mail addresses and file names are not sites)."""
+    for m in _SITE_RE.finditer(text or ""):
+        token = m.group().rstrip(".,;:!?)]}'\"")
+        if token.lower().startswith(("http://", "https://")):
+            return token
+        host = token.split("/", 1)[0]
+        tld = host.rsplit(".", 1)[-1].lower()
+        if tld in _FILE_EXTENSIONS or re.fullmatch(r"[\d.]+", host):
+            continue
+        if re.match(r"(?:e\.g|i\.e|etc|vs)$", host, re.I):
+            continue
+        return "https://" + token
+    return None
+
+
 class HybridTaskRouter:
     """
     Routes user input to the correct execution pipeline.
@@ -207,6 +242,10 @@ class HybridTaskRouter:
         # request means browser work (e.g. "open gmail", "play a song").
         if re.match(r"^(?:please\s+)?(?:open|launch|start|visit|navigate|go\s+to|click|play|watch|log\s*in|sign\s*in|show\s+me\s+my)\b", lower):
             score = max(score, 0.85)
+        # Imperative requests for an operation that happens on a website (sending, submitting,
+        # registering, uploading …) are browser work even without a site name. Generic verbs only.
+        if _IMPERATIVE_OPERATION_RE.search(lower):
+            score = max(score, 0.88)
         if re.search(r"\b(open|go to|navigate)\b.*\b(search|seach|find|play|watch|browse|look up)\b", lower):
             score = max(score, 0.90)
         if re.search(r"\b[a-z0-9-]+\.(?:com|org|net|io|in|co|ai|uk)\b|https?://|\bwww\.", lower):
@@ -238,11 +277,8 @@ class HybridTaskRouter:
     def _extract_parameters(self, text: str, task_type: TaskType) -> dict:
         params: dict = {"raw_task": text}
         if task_type == TaskType.WEB:
-            url_match = re.search(r"https?://\S+|www\.\S+|\b[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:/\S*)?\b", text, re.I)
-            if url_match:
-                url = url_match.group()
-                if not url.startswith("http"):
-                    url = "https://" + url
+            url = _first_site_address(text)
+            if url:
                 params["url"] = url
 
             search_match = re.search(

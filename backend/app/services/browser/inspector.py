@@ -68,33 +68,62 @@ _SNAPSHOT_JS = r"""
   };
   const SKIP_AD = /^(skip( ad| ads)?|skip in \d+|close ad|ad schließen)\b/i;
   const inDialog = (el) => !!el.closest('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]');
-  const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],' +
-    '[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=searchbox],[role=textbox],[onclick],[tabindex]:not([tabindex="-1"])';
+  const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only],' +
+    '[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=switch],[role=combobox],[role=searchbox],[role=textbox],[role=spinbutton],[role=slider],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
+  const richText = (el) => el.isContentEditable && !['INPUT','TEXTAREA'].includes(el.tagName);
+  // A rich-text editor nested inside another editable element is the same field.
+  const nestedEditable = (el) => richText(el) && el.parentElement && el.parentElement.isContentEditable;
   document.querySelectorAll(`[${REF}]`).forEach(el => el.removeAttribute(REF));
   const out = [];
   let n = 0;
   for (const el of document.querySelectorAll(SEL)) {
     if (out.length >= maxElements) break;
-    if (!visible(el)) continue;
+    // File inputs are usually hidden behind a styled button but can still receive files.
+    const fileInput = el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'file';
+    if (!fileInput && !visible(el)) continue;
+    if (nestedEditable(el)) continue;
     const ref = 'e' + (++n);
     el.setAttribute(REF, ref);
     const tag = el.tagName.toLowerCase();
     const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'select' ? 'combobox' :
       tag === 'textarea' ? 'textbox' : tag === 'input' ? (['checkbox','radio'].includes(el.type) ? el.type :
-      ['submit','button','reset'].includes(el.type) ? 'button' : 'textbox') : tag);
-    const item = { ref, tag, role, name: accName(el) };
+      ['submit','button','reset'].includes(el.type) ? 'button' : el.type === 'file' ? 'file-upload' : 'textbox') :
+      richText(el) ? 'textbox' : tag);
+    const item = { ref, tag, role, name: richText(el) ? text(el.getAttribute('aria-label') ||
+      (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.innerText || '').join(' ') ||
+      el.getAttribute('data-placeholder') || el.getAttribute('placeholder') || el.getAttribute('title') || 'rich-text editor', 120)
+      : accName(el) };
+    if (richText(el)) { item.rich_text = true; item.value = text(el.innerText, 300); }
+    if (fileInput) { item.accept = text(el.getAttribute('accept'), 80); if (!visible(el)) item.hidden_input = true; }
+    if (['input','textarea','select'].includes(tag)) {
+      if (el.getAttribute('name')) item.field = text(el.getAttribute('name'), 40);
+      if (el.getAttribute('placeholder') && el.getAttribute('placeholder') !== item.name) item.placeholder = text(el.getAttribute('placeholder'), 60);
+    }
+    if (el.required || el.getAttribute('aria-required') === 'true') item.required = true;
+    if (el.getAttribute('aria-invalid') === 'true') item.invalid = true;
     if (el.type) item.type = el.type;
     if (el.getAttribute('autocomplete')) item.autocomplete = el.getAttribute('autocomplete');
     if (tag === 'a') item.href = text(el.getAttribute('href'), 160);
-    if (['input','textarea','select'].includes(tag)) item.value = sensitive(el) ? (el.value ? '***' : '') : text(el.value, 80);
+    if (['input','textarea','select'].includes(tag) && !fileInput) item.value = sensitive(el) ? (el.value ? '***' : '') : text(el.value, 300);
+    if (fileInput && el.files && el.files.length) item.value = Array.from(el.files).map(f => f.name).join(', ').slice(0, 120);
     if (sensitive(el)) item.sensitive = true;
     if (SKIP_AD.test(item.name)) item.skip_ad = true;
     else if (isAd(el)) item.ad = true;
     if (inDialog(el)) item.in_dialog = true;
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
     if (el.checked !== undefined && ['checkbox','radio'].includes(el.type)) item.checked = !!el.checked;
-    if (tag === 'select') item.options = Array.from(el.options).slice(0, 25).map(o => text(o.text, 60));
+    if (tag === 'select') {
+      item.options = Array.from(el.options).slice(0, 40).map(o => text(o.text, 60));
+      if (el.selectedIndex >= 0 && el.options[el.selectedIndex]) item.value = text(el.options[el.selectedIndex].text, 80);
+    }
     const form = el.closest('form');
+    if (form && ((tag === 'button' && (!el.getAttribute('type') || el.type === 'submit')) ||
+                 (tag === 'input' && ['submit', 'image'].includes(el.type)))) {
+      // A submit control: how many data fields does the form it sends have? (a lone search box is not a form submission)
+      item.submits = Array.from(form.elements).filter(f => ['INPUT','SELECT','TEXTAREA'].includes(f.tagName) &&
+        !['hidden','submit','button','reset','image','search'].includes((f.type || '').toLowerCase()) &&
+        f.getAttribute('role') !== 'searchbox' && visible(f)).length;
+    }
     if (form) item.form = text(form.getAttribute('aria-label') || form.getAttribute('name') || form.getAttribute('action') || form.id, 60);
     out.push(item);
   }
@@ -105,13 +134,15 @@ _SNAPSHOT_JS = r"""
     /(verification code|enter the code|one-time (pass)?code|two-step verification|2-step verification|authenticator app)/.test(lower);
   const captchaFrame = Array.from(document.querySelectorAll('iframe')).some(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || '') && visible(f));
   const captcha = captchaFrame || /(verify you are human|i'?m not a robot|complete the captcha|security check to continue)/.test(lower);
+  const alerts = Array.from(document.querySelectorAll('[role=alert],[aria-live=assertive],[aria-live=polite],.error,.alert'))
+    .filter(visible).map(a => text(a.innerText, 160)).filter(Boolean).slice(0, 5);
   const modal = Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]')).some(visible);
   const consent = /(we use cookies|cookie (settings|preferences|policy|consent)|accept (all )?cookies|manage (cookie|consent)|your privacy choices|consent to (our|the) use)/.test(lower);
   const secWarn = location.protocol === 'chrome-error:' || /(your connection is not private|privacy error|deceptive site ahead|dangerous site|err_cert)/.test(lower);
   return {
     url: location.href, title: document.title, text: bodyText,
     headings: Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible).slice(0, 15).map(h => text(h.innerText, 100)),
-    elements: out, signals: { login_form: pw, two_factor: otp, captcha, security_warning: secWarn, modal_open: modal, consent_banner: consent },
+    alerts, elements: out, signals: { login_form: pw, two_factor: otp, captcha, security_warning: secWarn, modal_open: modal, consent_banner: consent },
     scroll: { y: Math.round(scrollY), height: Math.round(document.documentElement.scrollHeight), viewport: innerHeight },
   };
 }
@@ -130,11 +161,20 @@ class PageElement:
         bits = [f"[{self.ref}] {self.role}"]
         if self.name:
             bits.append(f'"{self.name}"')
-        for key in ("type", "href", "value", "checked", "disabled", "form", "autocomplete"):
+        if self.attrs.get("rich_text"):
+            bits.append("rich-text")
+        for key in ("type", "field", "placeholder", "href", "value", "checked", "disabled", "form", "autocomplete",
+                    "accept"):
             if key in self.attrs and self.attrs[key] not in ("", None):
                 bits.append(f"{key}={self.attrs[key]}")
         if self.attrs.get("options"):
             bits.append("options=" + "|".join(self.attrs["options"][:10]))
+        if self.attrs.get("required"):
+            bits.append("required")
+        if self.attrs.get("invalid"):
+            bits.append("INVALID")
+        if self.attrs.get("hidden_input"):
+            bits.append("(hidden file input — use upload)")
         if self.attrs.get("sensitive"):
             bits.append("SENSITIVE")
         if self.attrs.get("ad"):
@@ -155,6 +195,7 @@ class PageSnapshot:
     elements: list[PageElement]
     signals: dict[str, bool]
     scroll: dict[str, int]
+    alerts: list[str] = field(default_factory=list)
 
     def element(self, ref: str) -> Optional[PageElement]:
         return next((e for e in self.elements if e.ref == ref), None)
@@ -175,6 +216,8 @@ class PageSnapshot:
                                   self.signals.get("consent_banner"))) if on]
         if notes:
             lines.append("Page notes: " + "; ".join(notes))
+        if self.alerts:
+            lines.append("Alerts/validation messages: " + " | ".join(self.alerts))
         lines.append("Interactive elements:")
         lines += [e.describe() for e in self.elements[:max_elements]] or ["(none)"]
         lines.append("Visible text (truncated):")
@@ -192,5 +235,5 @@ async def inspect_page(page: Any, max_elements: int = 150) -> PageSnapshot:
         url=raw.get("url", ""), title=raw.get("title", ""), text=raw.get("text", ""),
         headings=raw.get("headings", []), elements=elements,
         signals={k: bool(v) for k, v in (raw.get("signals") or {}).items()},
-        scroll=raw.get("scroll") or {},
+        scroll=raw.get("scroll") or {}, alerts=[str(a) for a in (raw.get("alerts") or [])][:5],
     )

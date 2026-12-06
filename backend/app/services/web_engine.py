@@ -38,7 +38,8 @@ class WebAutomationEngine:
         )
         out = {"success": result.success, "output": result.summary, "steps": result.steps,
                "verified": result.verified, "verified_by": result.verified_by,
-               "final_url": result.final_url, "extracted": result.extracted}
+               "final_url": result.final_url, "extracted": result.extracted,
+               "state": result.state, "brief": result.brief}
         if not result.success:
             out["error"] = result.summary
         return out

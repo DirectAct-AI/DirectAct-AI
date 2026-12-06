@@ -66,3 +66,20 @@
   `-Dev` for Vite; README updated.
 - Tests: real-Chrome suite 227 passed / 1 skipped; VM 193 passed / 35 skipped; frontend 15 passed; e2e 11/11;
   pip-audit / npm audit / bandit clean. NOT RUN: Windows host, live AI model, HTTPS.
+
+## 2026-12-07 — Task intelligence: understand → plan → act → verify (see TASK_INTELLIGENCE_REPORT.md)
+- Root causes of "stops after opening the site": no understanding step, planner told to ask instead of write,
+  Gemini calls ignored temperature/output budget/JSON mode (truncated planner JSON), e-mail domains used as start
+  URLs, send/submit requests not always routed to the browser, rich-text editors invisible, stub output on model errors.
+- New `browser/task_understanding.py` (goal, outcome, facts, AI-written content, critical questions, plan, approvals,
+  success criteria); asked once before acting via HITL; brief saved to checkpoint/memory and shown in the task card.
+- New primitives `fill_form` and `upload` (user's own files only, approval required); typed values read back.
+- Inspector: rich-text editors, field names, placeholders, required/invalid, file inputs, selected option, alerts,
+  form-submission size. Policy: multi-field form submissions need approval; Reply/Forward links do not.
+- Approvals show why, consequence and the values that will be submitted; duplicate warning; no blind repeats.
+- Verifier judges outcome only and reports execution state (opened → found → populated → drafted → submitted →
+  completed → verified).
+- LLM: per-call settings, JSON mode, reasoning system prompt, rate-limit retry_delay honoured, no stub to planner.
+- Router: e-mail domains/file names are not sites; imperative operations route to the browser.
+- Tests: backend 259 passed / 9 skipped; new scripted real-Chrome tests 12 passed; live AI on local sandbox 8/8
+  passed (DIRECTACT_LIVE_AI=1); frontend vitest 15 passed, build OK. NOT RUN: real third-party sites, user's own Chrome.
