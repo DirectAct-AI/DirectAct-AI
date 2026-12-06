@@ -7,6 +7,8 @@
   DELETE /memory/records/{id}       delete one memory record
   DELETE /memory?confirm=true       delete ALL of my memory
   POST   /memory/retention          delete tasks older than N days
+  GET    /memory/artifacts            my documents and downloads
+  GET    /memory/artifacts/{id}       one document with its extracted, page-tagged text
   GET    /memory/artifacts/{id}/file  original downloaded file (when still on disk)
 """
 import os
@@ -73,6 +75,19 @@ class RetentionIn(BaseModel):
 @router.post("/retention")
 async def retention(body: RetentionIn, user: User = Depends(get_current_user)):
     return {"deleted_tasks": await memory_service.apply_retention(user.id, body.days)}
+
+
+@router.get("/artifacts")
+async def list_artifacts(limit: int = Query(200, ge=1, le=500), user: User = Depends(get_current_user)):
+    return {"artifacts": await memory_service.list_artifacts(user.id, limit=limit)}
+
+
+@router.get("/artifacts/{artifact_id}")
+async def artifact_detail(artifact_id: str, user: User = Depends(get_current_user)):
+    detail = await memory_service.artifact_detail(user.id, artifact_id)
+    if detail is None:
+        raise HTTPException(404, "Document not found")
+    return detail
 
 
 @router.get("/artifacts/{artifact_id}/file")

@@ -259,6 +259,37 @@ class MemoryService:
                                   meta={"artifact_id": art_id, "page_count": artifact.get("page_count")})
         return art_id
 
+    async def list_artifacts(self, user_id: str, limit: int = 200) -> list[dict]:
+        """Documents and downloads of this user, newest first, with their task's request."""
+        async with _session() as db:
+            rows = (await db.execute(
+                select(ArtifactReference, BrowserTask.instruction)
+                .join(BrowserTask, BrowserTask.id == ArtifactReference.task_id, isouter=True)
+                .where(ArtifactReference.user_id == user_id)
+                .order_by(ArtifactReference.created_at.desc()).limit(min(max(limit, 1), 500)))).all()
+        out = []
+        for art, instruction in rows:
+            d = artifact_to_dict(art)
+            d["task_id"] = art.task_id
+            d["task_instruction"] = instruction
+            out.append(d)
+        return out
+
+    async def artifact_detail(self, user_id: str, artifact_id: str) -> Optional[dict]:
+        """One artifact plus the page-tagged text DirectAct extracted from it (if any)."""
+        async with _session() as db:
+            art = await db.get(ArtifactReference, artifact_id)
+            if art is None or art.user_id != user_id:
+                return None
+            recs = (await db.execute(select(MemoryRecord).where(
+                MemoryRecord.user_id == user_id, MemoryRecord.category == "artifact",
+                MemoryRecord.task_id == art.task_id))).scalars().all()
+            task = await db.get(BrowserTask, art.task_id) if art.task_id else None
+        content = next((r.content for r in recs if (r.meta or {}).get("artifact_id") == artifact_id), None)
+        d = artifact_to_dict(art)
+        d.update(task_id=art.task_id, task_instruction=task.instruction if task else None, content=content)
+        return d
+
     async def get_artifact(self, user_id: str, artifact_id: str) -> Optional[ArtifactReference]:
         async with _session() as db:
             art = await db.get(ArtifactReference, artifact_id)

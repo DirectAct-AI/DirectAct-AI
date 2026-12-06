@@ -35,3 +35,12 @@
 - U3: document/PDF reading with page references, downloads as artifacts (executables refused), artifact memory.
 - U4: ads/sponsored never clicked (Skip-ad allowed), consent/dialog awareness, unexpected-change detection, verified CAPTCHA hand-off, password-manager-assisted sign-in.
 - U5: History tab (search, detail timeline, continue, delete, delete-all), resume_task_id over WebSocket, README memory section. Backend 117 passed/1 skipped (real Chrome); frontend tsc/vitest/build OK; UI e2e OK.
+
+## 2026-12-06 — Frontend transformation started
+- Audit done; FRONTEND_DESIGN_SYSTEM.md, FRONTEND_TRANSFORMATION_PLAN.md, FRONTEND_TRANSFORMATION_STATE.md created.
+
+## 2026-12-06 — Frontend transformation (F1–F13 VERIFIED)
+- Rebuilt frontend as React + JavaScript/JSX + Tailwind 4 + Motion with the Direct Act brand (ember/ink, trace motif,
+  chevron-cursor mark), new shell, workspace, HITL card, live trace, history, documents, browser, settings.
+- Backend: GET /memory/artifacts and /memory/artifacts/{id}; greeting/system prompt renamed to Direct Act.
+- start.ps1 reinstalls frontend deps when package.json changes. Tests: see FRONTEND_TRANSFORMATION_STATE.md.

@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 # System Prompt — defines the DirectAct-AI persona
 # ──────────────────────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """You are DirectAct-AI, an AI copilot that operates the user's web browser (Google Chrome) on their behalf.
+SYSTEM_PROMPT = """You are Direct Act, an AI copilot that operates the user's web browser (Google Chrome) on their behalf.
 
 Your capabilities:
 - 🌐 **Browser automation**: open websites, search, read pages, click, fill forms and complete multi-step web workflows
@@ -360,7 +360,7 @@ class StubProvider(LLMProvider):
 
     async def stream(self, history: List[Dict[str, str]], user_message: str) -> AsyncIterator[str]:
         response = (
-            "👋 **DirectAct-AI is online** *(stub mode — no LLM key configured)*\n\n"
+            "👋 **Direct Act is online** *(stub mode — no LLM key configured)*\n\n"
             f"You asked: *{user_message}*\n\n"
             "I can operate your browser — for example *'Open YouTube and play a lo-fi playlist'* "
             "or *'Search Google for artificial intelligence'* — and answer questions.\n\n"

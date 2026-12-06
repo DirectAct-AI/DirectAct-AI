@@ -196,3 +196,21 @@ async def test_sensitive_values_never_reach_the_database(env):
         dump = " ".join(str(r) for r in rows)
     assert rows
     assert "4111111111111111" not in dump and "Sup3rS3cret" not in dump
+
+
+async def test_artifact_list_and_detail_are_user_scoped(env):
+    _, lifecycle, _, _ = env
+    uid, other = _uid(), _uid()
+    rec = lifecycle.create("s", uid, "read the lease agreement")
+    await memory_recorder.flush()
+    art_id = await memory_service.record_artifact(task_id=rec.task_id, user_id=uid, session_id="s", artifact={
+        "kind": "document", "filename": "lease.pdf", "title": "Lease", "source_url": "https://docs.test/lease.pdf",
+        "storage_path": None, "sha256": "x" * 64, "size": 1234, "mime": "pdf", "page_count": 2,
+        "content": "[page 1] Parties\n[page 2] Notice period: 60 days"})
+    items = await memory_service.list_artifacts(uid)
+    assert [a["id"] for a in items] == [art_id]
+    assert items[0]["task_instruction"] == "read the lease agreement" and items[0]["available"] is False
+    detail = await memory_service.artifact_detail(uid, art_id)
+    assert "[page 2] Notice period: 60 days" in detail["content"]
+    assert await memory_service.list_artifacts(other) == []
+    assert await memory_service.artifact_detail(other, art_id) is None

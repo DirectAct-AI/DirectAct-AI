@@ -47,7 +47,11 @@ if (-not ($chromeCandidates | Where-Object { $_ -and (Test-Path $_) })) {
 Pop-Location
 
 Push-Location (Join-Path $Root 'frontend')
-if (-not (Test-Path 'node_modules')) {
+# Install when node_modules is missing or older than package.json (new dependencies were added).
+$needInstall = -not (Test-Path 'node_modules') -or
+    ((Get-Item 'package.json').LastWriteTime -gt (Get-Item 'node_modules').LastWriteTime) -or
+    -not (Test-Path 'node_modules/motion')
+if ($needInstall) {
     Write-Host 'Installing frontend dependencies (npm install) ...' -ForegroundColor Yellow
     npm install
 }

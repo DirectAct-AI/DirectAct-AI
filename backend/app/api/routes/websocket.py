@@ -85,7 +85,7 @@ async def websocket_endpoint(
 
     await manager.send_status(session_id, "connected", {
         "session_id": session_id,
-        "message": "DirectAct-AI WebSocket connected",
+        "message": "Direct Act connected",
         "llm_provider": llm_service.active_provider,
         "llm_ready": llm_service.is_configured,
     })
@@ -157,13 +157,8 @@ async def websocket_endpoint(
 
 
 GREETING_MESSAGES = [
-    "👋 **Hey there! I'm DirectAct-AI** — your AI copilot for browser automation.\n\n"
-    "I can help you with:\n"
-    "- 🌐 **Browse the web** — *\"Go to YouTube and search for Python tutorials\"*\n"
-    "- 🔎 **Search & research** — *\"Search Google for artificial intelligence news\"*\n"
-    "- 📝 **Fill forms & complete workflows** — I always ask before sending, buying or deleting anything\n"
-    "- 💬 **Answer anything** — Ask me any question, I'm not just an automation bot!\n\n"
-    "What would you like to do today? 🚀",
+    "👋 Hey there — I'm **Direct Act**. Tell me what you need done on the web: I work in your own Chrome, "
+    "show every step, and ask before sending, buying, posting or deleting anything.",
 ]
 
 

@@ -51,9 +51,12 @@ React dashboard ── WebSocket /ws/{session}?token=JWT ──► FastAPI
 | `security_guard.py`, `audit_log.py` | Deterministic request guard + hash-chained audit log |
 | `orchestrator.py`, `task_router.py`, `llm_service.py` | Pipeline, routing, Gemini/OpenAI providers |
 
-Frontend (`frontend/src`): `components/InterventionPanel` (question card, countdown, options, text and
-voice reply), `lib/voice.ts` (Voice Communication Manager), `components/ProfileSelector` (profiles,
-authorization, connect), `components/TimelinePanel` (timeline, live browser view, security, threats).
+Frontend (`frontend/src`, React + JavaScript/JSX + Tailwind CSS 4 + Motion — no TypeScript):
+`features/workspace` (conversation, composer with text + voice, live task trace, live browser view, the
+Human-in-the-loop card with 120 s countdown and voice), `features/history`, `features/documents` (PDF
+preview, extracted pages, find, "ask about it"), `features/browser` (Chrome profiles, connect/quit),
+`features/settings` (account, theme, voice, memory retention). `lib/socket.js` is the single WebSocket
+client; `lib/api.js` the REST client. Design system: `.directact/FRONTEND_DESIGN_SYSTEM.md`.
 
 ## Setup (Windows)
 

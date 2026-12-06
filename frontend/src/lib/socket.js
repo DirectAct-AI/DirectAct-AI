@@ -1,0 +1,167 @@
+/**
+ * One live WebSocket per active conversation (/ws/{session_id}?token=…).
+ * Every task, step, intervention and screenshot in the UI arrives here.
+ * Messages typed while (re)connecting are queued, never dropped.
+ */
+import { useEffect } from 'react';
+import { useApp } from '../store/app.js';
+import { getToken } from './api.js';
+
+const BASE_RECONNECT_MS = 2000;
+const MAX_RECONNECT_MS = 30000;
+
+function wsUrl(sessionId) {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const token = getToken();
+  return `${proto}://${location.host}/ws/${sessionId}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+}
+
+export function handleEvent(evt, sid, store = useApp.getState()) {
+  switch (evt.type) {
+    case 'text_chunk':
+    case 'stream_chunk':
+      if (evt.message_id) store.appendChunk(sid, evt.message_id, evt.content ?? evt.chunk ?? '');
+      break;
+    case 'stream_end':
+      if (evt.message_id) store.endStream(sid, evt.message_id);
+      break;
+    case 'task_started':
+      store.upsertTask(evt.task_id, { session_id: sid, instruction: evt.original_intent, state: 'running' });
+      break;
+    case 'task_state_changed':
+      store.upsertTask(evt.task_id, {
+        session_id: sid, state: evt.state, reason: evt.reason ?? null,
+        ...(evt.instruction ? { instruction: evt.instruction } : {}),
+      });
+      break;
+    case 'task_step_started':
+    case 'task_step_completed':
+      store.applyStep({ ...evt, session_id: sid });
+      break;
+    case 'task_completed':
+      store.upsertTask(evt.task_id, { state: 'completed' });
+      break;
+    case 'task_failed':
+      store.upsertTask(evt.task_id, { state: 'failed', reason: evt.reason ?? null });
+      break;
+    case 'intervention_requested':
+      store.addIntervention({ ...evt, session_id: evt.session_id ?? sid });
+      break;
+    case 'intervention_resolved':
+      store.closeIntervention(evt.intervention_id);
+      if (evt.outcome === 'timed_out') {
+        store.addLocalMessage(sid, {
+          id: `notice-${evt.intervention_id}`, session_id: sid, role: 'assistant', local: true,
+          content: `⏹️ ${evt.message} Your browser was left open.`, created_at: new Date().toISOString(),
+        });
+      }
+      break;
+    case 'intervention_response_result':
+      if (evt.accepted) store.setInterventionFeedback(evt.intervention_id, 'Got it — continuing…', true);
+      else if (['expired', 'already_resolved', 'not_found'].includes(evt.status)) store.closeIntervention(evt.intervention_id);
+      else store.setInterventionFeedback(evt.intervention_id, evt.message, false);
+      break;
+    case 'viewport_screenshot':
+      if (evt.data) store.setViewport({ data: evt.data, label: evt.label, timestamp: evt.timestamp, format: evt.format || 'jpeg' });
+      break;
+    case 'system_status':
+    case 'status': {
+      const d = evt.details ?? evt.data ?? {};
+      if (d.llm_provider) store.setLlm(d.llm_provider, !!d.llm_ready);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+class SessionSocket {
+  constructor() {
+    this.ws = null;
+    this.sid = null;
+    this.outbox = [];
+    this.timer = null;
+    this.heartbeat = null;
+    this.attempt = 0;
+  }
+
+  open(sid) {
+    if (this.sid === sid && this.ws && this.ws.readyState <= 1) return;
+    this.close();
+    this.sid = sid;
+    this.attempt = 0;
+    this.connect();
+    this.heartbeat = setInterval(() => {
+      if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ type: 'ping' }));
+    }, 25000);
+  }
+
+  connect() {
+    const sid = this.sid;
+    if (!sid) return;
+    const store = useApp.getState();
+    store.setWsStatus('connecting');
+    const ws = new WebSocket(wsUrl(sid));
+    this.ws = ws;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.attempt = 0;
+      const mine = this.outbox.filter((m) => m.sid === sid);
+      this.outbox = this.outbox.filter((m) => m.sid !== sid);
+      mine.forEach((m) => ws.send(m.data));
+      useApp.getState().setWsStatus('connected');
+    };
+    ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
+      try { handleEvent(JSON.parse(ev.data), sid); } catch { /* malformed frame */ }
+    };
+    ws.onerror = () => { if (this.ws === ws) useApp.getState().setWsStatus('error'); };
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if ([4001, 4003, 4004].includes(e.code)) { useApp.getState().setWsStatus('error'); return; }
+      useApp.getState().setWsStatus('disconnected');
+      const delay = Math.min(BASE_RECONNECT_MS * 1.6 ** this.attempt, MAX_RECONNECT_MS);
+      this.attempt += 1;
+      this.timer = setTimeout(() => this.connect(), delay);
+    };
+  }
+
+  close() {
+    clearTimeout(this.timer);
+    clearInterval(this.heartbeat);
+    const ws = this.ws;
+    this.ws = null;
+    this.sid = null;
+    if (ws) { ws.onclose = null; ws.close(); }
+    useApp.getState().setWsStatus('idle');
+  }
+
+  send(payload, sid = this.sid) {
+    const data = JSON.stringify(payload);
+    if (this.ws?.readyState === 1 && sid === this.sid) this.ws.send(data);
+    else this.outbox.push({ sid, data });
+  }
+}
+
+export const socket = new SessionSocket();
+
+export const sendChat = (sid, content, { targetEngine, resumeTaskId } = {}) =>
+  socket.send({ type: 'chat_message', content, target_engine: targetEngine, ...(resumeTaskId ? { resume_task_id: resumeTaskId } : {}) }, sid);
+
+export const sendReply = (interventionId, taskId, text, channel) => {
+  useApp.getState().setInterventionFeedback(interventionId, 'Sending…', true);
+  socket.send({ type: 'intervention_response', intervention_id: interventionId, task_id: taskId, text, channel });
+};
+
+export const sendCancelTask = (taskId) => socket.send({ type: 'cancel_task', task_id: taskId });
+
+/** Keep the socket bound to the active conversation for the whole signed-in app. */
+export function useSessionSocket(sessionId) {
+  useEffect(() => {
+    if (!sessionId) { socket.close(); return undefined; }
+    socket.open(sessionId);
+    return undefined;
+  }, [sessionId]);
+  useEffect(() => () => socket.close(), []);
+}
