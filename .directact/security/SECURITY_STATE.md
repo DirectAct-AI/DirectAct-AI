@@ -32,4 +32,5 @@
 - Exact next task: with the person, enable chrome://inspect/#remote-debugging in their Chrome, authorize their
   profile, Connect + Allow, run one task on a signed-in site, record it in CHROME_PROFILE_FIX_REPORT.md. Then update
   the Gemini model name in llm_service.py.
+- Follow-up: empty-tab reuse in the existing window + GEMINI_MODEL setting; suite 247 passed / 1 skipped / 0 failed.
 - Nothing pushed.

@@ -189,12 +189,18 @@ class LLMProvider(ABC):
 class GeminiProvider(LLMProvider):
     """Google Gemini implementation using the google-generativeai SDK."""
 
-    CANDIDATE_MODELS = [
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-flash-latest",
+    # The configured model (GEMINI_MODEL) is tried first. Constructing a model does not contact
+    # Google, so the first name is what gets used; keep it a currently served model.
+    FALLBACK_MODELS = [
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
     ]
+
+    @property
+    def CANDIDATE_MODELS(self) -> list:
+        from app.core.config import settings
+        configured = (getattr(settings, "gemini_model", "") or "").strip()
+        return list(dict.fromkeys(m for m in (configured, *self.FALLBACK_MODELS) if m))
 
     def __init__(self, api_key: str):
         import google.generativeai as genai

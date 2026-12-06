@@ -887,10 +887,18 @@ class PersistentBrowserSessionManager:
         if remembered and remembered[0] == key and not self._page_closed(remembered[1]):
             return remembered[1]
         if conn.mode == ConnectionMode.EXISTING.value:
-            # The user's own tabs are never adopted: Direct Act works in a tab it opens itself.
-            page = await conn.context.new_page()
+            # Work in the person's existing window: reuse an EMPTY tab of the authorized profile
+            # (New Tab / about:blank) if there is one, else open one new tab in that same window.
+            # Tabs with content are never touched.
+            page = await self._adopt_empty_tab(conn)
+            if page is None:
+                page = await conn.context.new_page()
             self._register_agent_page(conn, page)
             self._session_pages[session_id] = (key, page)
+            try:
+                await page.bring_to_front()
+            except Exception:
+                pass
             return page
         page = None
         for candidate in conn.context.pages:   # adopt the blank tab Chrome opened at launch
@@ -922,6 +930,36 @@ class PersistentBrowserSessionManager:
         if conn.mode == ConnectionMode.EXISTING.value:
             return self._agent_pages(conn)
         return [p for p in conn.context.pages if not self._page_closed(p)]
+
+    _EMPTY_TAB_URLS = ("", "about:blank", "chrome://newtab/", "chrome://new-tab-page/",
+                       "chrome://new-tab-page-third-party/")
+
+    @classmethod
+    def _is_empty_tab_url(cls, url: str) -> bool:
+        return (url or "").strip().lower() in cls._EMPTY_TAB_URLS
+
+    async def _adopt_empty_tab(self, conn: _Connection) -> Any:
+        """An empty tab (New Tab / about:blank) in the authorized profile that no chat session uses."""
+        in_use = {id(p) for _, p in self._session_pages.values()} | {id(p) for p in conn.agent_pages}
+        candidates = [p for p in conn.context.pages
+                      if not self._page_closed(p) and self._is_empty_tab_url(p.url) and id(p) not in in_use]
+        if not candidates:
+            return None
+        allowed: Optional[set] = None
+        if conn.browser is not None and conn.browser_context_id:
+            try:   # only tabs of the authorized profile (Chrome's default browser context)
+                cdp = await conn.browser.new_browser_cdp_session()
+                targets = (await cdp.send("Target.getTargets")).get("targetInfos", [])
+                allowed = {t["targetId"] for t in targets if t.get("type") == "page"
+                           and t.get("browserContextId") == conn.browser_context_id}
+            except Exception as exc:
+                logger.debug("Could not list Chrome targets: %s", exc)
+                return None
+        for page in candidates:
+            if allowed is None or await self._target_id(page) in allowed:
+                logger.info("Reusing an empty tab in the person's Chrome window for the task")
+                return page
+        return None
 
     # ── tab scoping in the user's own Chrome ────────────────────────────────
     def _register_agent_page(self, conn: _Connection, page: Any) -> None:

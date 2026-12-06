@@ -199,3 +199,53 @@ async def test_profile_lock_conflict_never_kills_chrome(tmp_path):
     finally:
         proc.kill()
         await mgr.detach_all()
+
+
+async def test_four_tab_window_reuses_the_empty_tab_and_leaves_others_alone(tmp_path, site, users_chrome):
+    """The person's window has 3 tabs with content + 1 empty New Tab. Direct Act must use the
+    empty tab, in the same window, and leave the other three exactly as they were."""
+    chrome_dir, proc = users_chrome
+    store = ProfileAuthorizationStore(tmp_path / "auth.json")
+    store.authorize("u1", DEFAULT)
+    mgr = _manager(tmp_path, store, chrome_dir)
+    await mgr.connect("u1")
+    conn = mgr._connections[mgr._key("u1", "Default")]
+    cdp = await conn.browser.new_browser_cdp_session()
+    # build the person's window: tab 1 already shows the signed-in site; add two more + a New Tab
+    for i in (2, 3):
+        await cdp.send("Target.createTarget", {"url": f"data:text/html,<title>Tab {i}</title>", "newWindow": False})
+    await cdp.send("Target.createTarget", {"url": "chrome://newtab/", "newWindow": False})
+    await asyncio.sleep(2)
+
+    async def tabs():
+        out = []
+        for t in (await cdp.send("Target.getTargets"))["targetInfos"]:
+            if t["type"] == "page":
+                win = (await cdp.send("Browser.getWindowForTarget", {"targetId": t["targetId"]}))["windowId"]
+                out.append((t["targetId"], t["url"], win))
+        return out
+
+    before = await tabs()
+    assert len(before) == 4 and len({w for *_, w in before}) == 1
+    content_before = {tid: url for tid, url, _ in before if not url.startswith("chrome://newtab")}
+    newtab_id = next(tid for tid, url, _ in before if url.startswith("chrome://newtab"))
+
+    page = await mgr.page_for_session("s1", "u1")
+    assert await mgr._target_id(page) == newtab_id                     # the empty 4th tab is reused
+    await page.goto(site + "/", wait_until="domcontentloaded")
+    assert "Signed in as alice" in await _text(page)
+
+    after = await tabs()
+    assert len(after) == 4                                               # no extra tab, no new window
+    assert len({w for *_, w in after}) == 1 and after[0][2] == before[0][2]
+    assert {tid: url for tid, url, _ in after if tid != newtab_id} == content_before   # others untouched
+    assert mgr.tabs_for_page(page) == [page]                             # agent sees only its own tab
+
+    # the next task in the same chat uses the same tab; another chat gets one new tab in the same window
+    assert await mgr.page_for_session("s1", "u1") is page
+    other = await mgr.page_for_session("s2", "u1")
+    assert other is not page
+    final = await tabs()
+    assert len(final) == 5 and len({w for *_, w in final}) == 1
+    await mgr.detach_all()
+    assert proc.poll() is None

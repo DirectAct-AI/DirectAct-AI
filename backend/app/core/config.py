@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     llm_provider: str = Field(default="gemini")
     gemini_api_key: str = Field(default="")
     gemini_api_keys: str = Field(default="")
+    # Gemini model (GEMINI_MODEL in backend/.env). gemini-2.5-flash is retired for new keys.
+    gemini_model: str = Field(default="gemini-3.5-flash-lite")
     openai_api_key: str = Field(default="")
     openai_api_keys: str = Field(default="")
 

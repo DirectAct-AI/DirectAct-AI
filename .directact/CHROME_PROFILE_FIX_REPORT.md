@@ -115,3 +115,22 @@ person's own security decisions. The test above uses the identical endpoint mech
 - Chrome shows "Chrome is being controlled by automated test software" while connected.
 - Exact next task if continuing: run steps 2–3 above with the person, then run a real browser task on a signed-in site
   and record the result here.
+
+## Follow-up (2026-12-06, after the person's first test)
+- **Separate about:blank window in the person's test:** their backend (started 9:52 PM by start.ps1) was still the
+  pre-fix process, so it ran the old managed-mode code. Restart it to load the fix.
+- **"The AI produced an unusable step":** Gemini answered 404 for `gemini-2.5-flash` (retired for this key), so the
+  planner had no valid action. The model is now a setting, `GEMINI_MODEL` (default `gemini-3.5-flash-lite`, fallback
+  `gemini-flash-lite-latest`). Verified live with the person's key: three planner calls returned valid actions.
+- **Run in the existing window, reuse the empty tab:** in `existing` mode Direct Act now reuses an empty tab
+  (New Tab / about:blank) of the authorized profile, in the person's current window, and brings it to the front. Only
+  if there is none does it open ONE new tab in that same window (never a new window). Tabs with content are never
+  touched or shown to the agent.
+- Test `test_four_tab_window_reuses_the_empty_tab_and_leaves_others_alone` (real Chrome): window with 3 content tabs +
+  1 New Tab → Direct Act uses exactly the New Tab, still 4 tabs in 1 window, the other 3 unchanged, signed-in site
+  works; a second chat opens one tab in the same window. PASS.
+- Live check of the person's own Chrome (no connection made, so no Allow dialog): remote debugging is now ON, the
+  endpoint is loopback, owned by chrome.exe PID 1892 of this Windows user, and the open profile is `Profile 18`
+  (TeamWorkSpace), which matches the profile their Direct Act account authorized.
+- Full backend suite: 247 passed, 1 skipped, 0 failed.
+- Next step for the person: restart Direct Act (`.\start.ps1 -Dev`), run a task, click Allow in Chrome.
