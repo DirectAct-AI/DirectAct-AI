@@ -24,3 +24,12 @@ the UI still runs on the Vite dev server. See SECURITY_RESIDUAL_RISKS.md.
 
 **Recommended next steps:** serve the built UI from the backend and move the token to an HttpOnly cookie; add a CI
 job for the security checks; consider a network-level request guard in Playwright.
+
+## Update — final hardening (2026-12-06)
+The five known residual risks were addressed: the browser is now controlled through a private pipe (no debugging
+port); all of Chrome's traffic passes a DNS-pinning egress proxy, so local-network and cloud-metadata addresses are
+blocked at the connection itself (DNS rebinding included); sign-in uses an HttpOnly cookie with CSRF protection and
+WebSockets are re-checked on every message; the backend serves the production build instead of the Vite dev server;
+and every consequential step asks again with its exact parameters. Five further defects found by the new tests were
+fixed. Prompt injection remains only partly mitigated (live-model testing NOT RUN), and Windows was not tested.
+Details: FINAL_SECURITY_HARDENING_REPORT.md.

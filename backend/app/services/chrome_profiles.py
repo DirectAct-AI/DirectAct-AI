@@ -178,6 +178,18 @@ class ProfileAuthorizationStore:
     def is_authorized(self, user_id: str, profile_id: str) -> bool:
         return profile_id in (self._load()["users"].get(user_id) or {}).get("authorized", {})
 
+    def network_allowlist(self, user_id: str) -> list[tuple[str, int]]:
+        """User-approved private-network destinations (host, port) for their automation Chrome."""
+        entries = (self._load()["users"].get(user_id) or {}).get("network_allow", [])
+        return [(str(h), int(p)) for h, p in entries if h and p]
+
+    def set_network_allowlist(self, user_id: str, entries: list[tuple[str, int]]) -> None:
+        with self._lock:
+            data = self._load()
+            user = data["users"].setdefault(user_id, {"authorized": {}, "active": None})
+            user["network_allow"] = [[h, int(p)] for h, p in entries]
+            self._save(data)
+
     def users_authorizing(self, profile_id: str) -> list[str]:
         """Direct Act users that have authorized this Chrome profile."""
         return [uid for uid, u in self._load()["users"].items() if profile_id in (u or {}).get("authorized", {})]

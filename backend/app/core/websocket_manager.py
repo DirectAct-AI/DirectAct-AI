@@ -22,8 +22,11 @@ class ConnectionManager:
     def __init__(self):
         # session_id → set of websocket connections
         self.active_connections: Dict[str, Set[WebSocket]] = {}
+        # websocket → (auth session id, user id): lets sign-out close live sockets
+        self.auth_meta: Dict[WebSocket, tuple] = {}
 
-    async def connect(self, websocket: WebSocket, session_id: str, subprotocol: str | None = None):
+    async def connect(self, websocket: WebSocket, session_id: str, subprotocol: str | None = None,
+                      auth_session_id: str | None = None, user_id: str | None = None):
         """Accept and register a new WebSocket connection.
 
         Only one live socket is kept per session so React StrictMode remounts
@@ -43,10 +46,12 @@ class ConnectionManager:
         if session_id not in self.active_connections:
             self.active_connections[session_id] = set()
         self.active_connections[session_id].add(websocket)
+        self.auth_meta[websocket] = (auth_session_id, user_id)
         logger.info(f"WS connected: session={session_id}, conns={len(self.active_connections[session_id])}")
 
     def disconnect(self, websocket: WebSocket, session_id: str):
         """Remove a WebSocket connection."""
+        self.auth_meta.pop(websocket, None)
         if session_id in self.active_connections:
             self.active_connections[session_id].discard(websocket)
             if not self.active_connections[session_id]:
@@ -129,6 +134,28 @@ class ConnectionManager:
     # ────────────────────────────────────────────────────────────────────────
     # Stats
     # ────────────────────────────────────────────────────────────────────────
+
+    async def _close_where(self, pred, reason: str) -> int:
+        closed = 0
+        for ws, (sid, uid) in list(self.auth_meta.items()):
+            if pred(sid, uid):
+                self.auth_meta.pop(ws, None)
+                for conns in self.active_connections.values():
+                    conns.discard(ws)
+                try:
+                    await ws.close(code=4001, reason=reason)
+                except Exception:
+                    pass
+                closed += 1
+        for k in [k for k, v in self.active_connections.items() if not v]:
+            del self.active_connections[k]
+        return closed
+
+    async def close_for_sessions(self, auth_session_ids: set, reason: str = "Signed out") -> int:
+        return await self._close_where(lambda sid, uid: sid in auth_session_ids, reason)
+
+    async def close_for_user(self, user_id: str, reason: str = "Signed out") -> int:
+        return await self._close_where(lambda sid, uid: uid == user_id, reason)
 
     def get_session_count(self) -> int:
         return len(self.active_connections)

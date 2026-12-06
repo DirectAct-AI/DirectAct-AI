@@ -27,7 +27,7 @@ instructions. It plans each step from the live page, asks you whenever it cannot
 ## Architecture
 
 ```
-React dashboard ── WebSocket /ws/{session}?token=JWT ──► FastAPI
+React app (served by FastAPI) ── WebSocket /ws/{session} (session cookie) ──► FastAPI
                                                           │
             HybridTaskRouter (web | query) → ExecutionOrchestrator → MalwareGuard (policy + audit)
                                                           │
@@ -35,7 +35,9 @@ React dashboard ── WebSocket /ws/{session}?token=JWT ──► FastAPI
                                                           │
            BrowserAgent: inspect → plan (LLM, validated) → action policy → execute → verify
                                                           │
-        PersistentBrowserSessionManager → real Chrome over CDP (managed profile dir, detached)
+        PersistentBrowserSessionManager → real Chrome over a private CDP pipe (managed profile dir)
+                                                          │
+             Egress proxy (DNS-pinned, blocks private/metadata addresses unless you allow them)
 ```
 
 | Module (backend/app/services) | Responsibility |
@@ -63,7 +65,8 @@ client; `lib/api.js` the REST client. Design system: `.directact/FRONTEND_DESIGN
 Requirements: Python 3.11+, Node 20+, Google Chrome.
 
 ```powershell
-./start.ps1     # first run installs dependencies and creates backend/.env; starts :8000 and :5173
+./start.ps1        # installs dependencies, builds the frontend, serves everything on http://127.0.0.1:8000
+./start.ps1 -Dev   # development only: also starts the Vite dev server with hot reload on :5173
 ```
 
 Manual:
@@ -75,8 +78,10 @@ copy .env.example .env          # add GEMINI_API_KEY or OPENAI_API_KEY
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 cd ..\frontend
 npm install
-npm run dev                     # http://127.0.0.1:5173
+npm run build                   # the backend serves frontend/dist at http://127.0.0.1:8000
 ```
+
+`npm run dev` (Vite, port 5173) is for development only; `vite preview` is not a production server either.
 
 First use: sign up → open the profile menu (top bar) → **Authorize** a Chrome profile → **Open / connect
 Chrome** → sign in to your sites once in that Chrome window → type an instruction, e.g.
@@ -114,20 +119,29 @@ DirectAct remembers the browser tasks **you ask it to do** — nothing else you 
   `DELETE /api/v1/memory?confirm=true`, `POST /api/v1/memory/retention {"days": N}`.
 
 ## Security model
-- Backend binds to `127.0.0.1`; all REST/WebSocket routes require a JWT. If `JWT_SECRET_KEY` is not set,
-  a random secret is generated once and stored with owner-only permissions.
+- Backend binds to `127.0.0.1` and serves the built UI, API and WebSocket from one origin.
+- Sign-in creates a server-side session kept in an **HttpOnly, SameSite=Strict cookie** (`__Host-` prefixed over
+  HTTPS); page JavaScript never sees it. State-changing requests also need a CSRF token and an allowed Origin.
+  Sessions expire after 24 h idle / 7 days; **Sign out** ends this session and closes its live connections,
+  **Sign out everywhere** ends all of them. Old tokens from earlier versions are no longer accepted.
+- Passwords need at least 15 characters (NIST SP 800-63B-4); common and name/email-based passwords are refused.
+  Repeated wrong passwords slow further attempts (growing pause, at most 5 minutes) instead of locking the account.
+- Chrome is controlled over a private pipe (`--remote-debugging-pipe`): no debugging port is opened. All of its
+  traffic goes through a local egress proxy that resolves each host once, pins that address, and blocks cloud
+  metadata, link-local and reserved addresses always, and private-network addresses unless you approved them for
+  the task or listed them under **Browser → Private network access**. Consequence: Chrome started by Direct Act
+  closes when the backend stops (it still stays open after tasks, timeouts and cancellations).
+  `BROWSER_CDP_TRANSPORT=tcp` restores the old localhost debugging port (not recommended).
 - Navigation only to `http(s)`/`about:blank`; `javascript:`, `file:`, `data:`, `chrome:` are blocked.
 - Consequential actions (send, post, buy, pay, book, delete, transfer, account/security changes, sign out,
-  accepting terms) need your explicit Approve each time — a general instruction is not blanket permission.
+  accepting terms) need your explicit Approve **each time**, bound to the exact text, address and page shown.
 - Passwords, payment-card fields and one-time codes are never typed by the agent; you enter them yourself.
-- CAPTCHAs and security warnings are never bypassed; page text is treated as data, not instructions.
+- CAPTCHAs and security warnings are never bypassed; page text, documents and remembered page text are treated as
+  untrusted data, never as instructions.
+- Quotas: 2 Chrome windows per user (4 total), 2 GB of downloaded files per user, 500 conversations per user.
 
-
-Security hardening (2026-12): each Direct Act account gets its own Chrome data folder; the agent never opens cloud
-metadata/link-local addresses and asks before opening private-network addresses you did not name; approvals are
-single-use; JWTs are sent in the WebSocket subprotocol (not the URL) and can be revoked by signing out; login and
-messaging are rate-limited; strict CSP and security headers. Findings, threat model, tests and residual risks:
-`.directact/security/`. After updating, run `pip install -r backend/requirements.txt` (PyJWT replaces python-jose).
+Findings, threat model, tests and residual risks: `.directact/security/`. After updating, run
+`pip install -r backend/requirements.txt` and sign in again (earlier sign-ins are retired).
 
 ## Tests
 

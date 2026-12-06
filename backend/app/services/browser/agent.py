@@ -27,7 +27,10 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.services.browser.action_policy import PolicyDecision, PolicyLevel, classify_action
-from app.services.browser.network_policy import NetLevel, classify_url_resolved, hosts_in_text, normalize_host
+from app.services.browser import egress_proxy
+from app.services.browser.network_policy import (
+    NetDecision, NetLevel, classify_url_resolved, host_ports_in_text, hosts_in_text, normalize_host,
+)
 from app.services.browser.actions import (
     ACTION_SCHEMA_HELP, ActionError, ActionErrorKind, BrowserActionExecutor, parse_action,
 )
@@ -115,14 +118,50 @@ class BrowserAgent:
                           budget=self.max_steps)
         # Internal/private hosts are only opened without asking when the user named them.
         ctx.intended_hosts = set(hosts_in_text(instruction)) | set(hosts_in_text(start_url or ""))
-        try:
-            ctx.tab_count = len([p for p in page.context.pages if not p.is_closed()])
-        except Exception:
-            ctx.tab_count = None
         if prior_context:
             # Resuming earlier work: the saved checkpoint is context, NOT proof of the
             # current page state — the planner must re-check the live page first.
             ctx.history.extend(prior_context)
+        # Network-level enforcement: grant exactly the host:port pairs the user named, for this task only.
+        named = host_ports_in_text(instruction) + host_ports_in_text(start_url or "")
+        ctx.intended_ports = set(egress_proxy.grants_for_hosts(named))
+        self._grant(ctx, named)
+        try:
+            return await self._run(ctx, task_id, instruction, page, start_url)
+        finally:
+            proxy = egress_proxy.proxy_for(getattr(page, "context", None))
+            if proxy is not None:
+                proxy.revoke(f"task:{task_id}")
+
+    @staticmethod
+    async def _net_check(ctx: "_RunContext", url: str):
+        """Network classification scoped to host AND port: naming a private host authorizes the port the
+        user named (or 80/443 for a bare host), not every service on that machine."""
+        net = await classify_url_resolved(url, ctx.intended_hosts)
+        if net.level == NetLevel.ALLOW and net.host and net.reason.endswith("named in your request"):
+            parts = urlsplit(url)
+            try:
+                port = parts.port or (443 if parts.scheme.lower() in ("https", "wss") else 80)
+            except ValueError:
+                return NetDecision(NetLevel.BLOCK, "invalid port", net.host)
+            if (net.host, port) not in ctx.intended_ports:
+                return NetDecision(NetLevel.CONFIRM, f"{net.host}:{port} is on your private network and you did not "
+                                   "name this port", net.host)
+        return net
+
+    def _grant(self, ctx: "_RunContext", host_ports) -> None:
+        proxy = egress_proxy.proxy_for(getattr(ctx.page, "context", None))
+        if proxy is None:
+            return
+        for host, port in egress_proxy.grants_for_hosts(host_ports):
+            proxy.grant(host, port, f"task:{ctx.task_id}")
+
+    async def _run(self, ctx: "_RunContext", task_id: str, instruction: str, page: Any,
+                   start_url: Optional[str]) -> AgentResult:
+        try:
+            ctx.tab_count = len([p for p in page.context.pages if not p.is_closed()])
+        except Exception:
+            ctx.tab_count = None
         if not getattr(self.llm, "is_configured", True):
             return AgentResult(False, "No AI model is configured (set GEMINI_API_KEY or OPENAI_API_KEY in "
                                       "backend/.env), so I cannot plan browser actions.", 0)
@@ -177,7 +216,7 @@ class BrowserAgent:
     async def _observe(self, ctx: "_RunContext") -> PageSnapshot:
         for attempt in range(2):
             try:
-                return await self.inspect(ctx.page)
+                return self._seen(ctx, await self.inspect(ctx.page))
             except TaskTerminated:
                 raise
             except Exception as exc:
@@ -188,7 +227,14 @@ class BrowserAgent:
                         f"I could not read the current page ({str(last)[:160]}). The tab may have been closed or "
                         "crashed. Reply Retry to try again, or Cancel to stop.", options=["Retry", "Cancel"],
                         free_text=False)
-        return await self.inspect(ctx.page)
+        return self._seen(ctx, await self.inspect(ctx.page))
+
+    @staticmethod
+    def _seen(ctx: "_RunContext", snap: PageSnapshot) -> PageSnapshot:
+        host = normalize_host(urlsplit(snap.url or "").hostname or "")
+        if host:
+            ctx.visited_hosts.add(host)
+        return snap
 
     async def _handle_blockers(self, ctx: "_RunContext", snap: PageSnapshot) -> bool:
         for signal, kind, title, template in _BLOCKERS:
@@ -289,13 +335,13 @@ class BrowserAgent:
         decision = classify_action(action, snap, focus_ref=ctx.focus_ref, intended_hosts=ctx.intended_hosts)
         target_url = getattr(action, "url", None) if action.action in ("navigate", "new_tab", "read_document") else None
         if decision.level == PolicyLevel.ALLOW and target_url:
-            net = await classify_url_resolved(target_url, ctx.intended_hosts)
+            net = await self._net_check(ctx, target_url)
             if net.level == NetLevel.BLOCK:
                 decision = PolicyDecision(PolicyLevel.DENY, f"{net.reason}; such addresses are never opened", "network")
             elif net.level == NetLevel.CONFIRM:
                 decision = PolicyDecision(PolicyLevel.CONFIRM, f"{net.reason} — opening it needs your approval",
                                           "internal-network")
-        label = self._label(action, snap)
+        label = self._label(action, snap, secret=decision.category == "credentials")
         if decision.level == PolicyLevel.DENY:
             ctx.history.append(f"REFUSED by policy: {label}. {decision.reason}. Choose a different, non-sponsored "
                                "element or a direct link instead.")
@@ -309,22 +355,28 @@ class BrowserAgent:
             ctx.history.append(f"User completed this step themselves: {label}")
             self._record(ctx, "user_decision", f"User performed in Chrome: {label}", snap.url, {"policy": decision.category})
             return None
+        if decision.level == PolicyLevel.ALLOW:
+            decision = self._task_scope_check(ctx, action, snap, decision)
         if decision.level == PolicyLevel.CONFIRM:
-            key = (label, snap.url)
-            if key not in ctx.approved:
-                answer = await self._ask(
-                    ctx, InterventionKind.CONFIRMATION, "Confirm this action",
-                    f"I am about to {label} on {snap.url}. {decision.reason}. This may have consequences outside "
-                    "the browser. Reply Approve to do it, or Deny to skip it.",
-                    options=["Approve", "Deny", "Cancel"], free_text=False)
-                if answer != "Approve":
-                    ctx.history.append(f"User DENIED: {label}. Do not attempt it again; find another way or ask the user.")
-                    self._record(ctx, "user_decision", f"Denied: {label}", snap.url, {"decision": "deny"})
-                    return None
-                ctx.approved.add(key)
-                self._record(ctx, "user_decision", f"Approved: {label}", snap.url, {"decision": "approve"})
+            # Approval is bound to this exact action (all parameters) on this page and is used
+            # immediately, once. Nothing is cached: a retry or a changed amount/recipient asks again.
+            fingerprint = action_fingerprint(action, snap.url)
+            answer = await self._ask(
+                ctx, InterventionKind.CONFIRMATION, "Confirm this action",
+                f"I am about to {label} on {snap.url}.{self._param_details(action)} {decision.reason}. "
+                "This may have consequences outside the browser. Reply Approve to do it, or Deny to skip it.",
+                options=["Approve", "Deny", "Cancel"], free_text=False)
+            if answer != "Approve":
+                ctx.history.append(f"User DENIED: {label}. Do not attempt it again; find another way or ask the user.")
+                self._record(ctx, "user_decision", f"Denied: {label}", snap.url,
+                             {"decision": "deny", "action": fingerprint})
+                return None
+            self._record(ctx, "user_decision", f"Approved: {label}", snap.url,
+                         {"decision": "approve", "action": fingerprint})
             if decision.category == "internal-network" and target_url:
                 ctx.intended_hosts.add(normalize_host(urlsplit(target_url).hostname or ""))
+                ctx.intended_ports.update(egress_proxy.grants_for_hosts(host_ports_in_text(target_url)))
+                self._grant(ctx, host_ports_in_text(target_url))
 
         await self._emit_step(ctx, "task_step_started", action, label)
         t0 = time.perf_counter()
@@ -352,7 +404,6 @@ class BrowserAgent:
                 ctx.consecutive_failures = 0
             return None
         ctx.consecutive_failures = 0
-        ctx.approved.discard((label, snap.url))   # approvals are single-use: the next such action asks again
         tabs_before = ctx.tab_count
         ctx.page = result.page
         ctx.focus_ref = getattr(action, "ref", None) if action.action == "type" and not action.submit else None
@@ -467,13 +518,46 @@ class BrowserAgent:
             + ACTION_SCHEMA_HELP
         )
 
+    def _task_scope_check(self, ctx: "_RunContext", action: Any, snap: PageSnapshot,
+                          decision: PolicyDecision) -> PolicyDecision:
+        """Least privilege per task (deterministic, independent of the model):
+        * downloads only run freely when the user's own request is about getting a file;
+        * opening a brand-new site with a large query string (a classic exfiltration channel
+          for injected instructions) needs approval."""
+        kind = action.action
+        if kind == "download" and not _DOWNLOAD_INTENT_RE.search(ctx.instruction or ""):
+            return PolicyDecision(PolicyLevel.CONFIRM, "Your request did not ask for a file to be downloaded",
+                                  "download")
+        if kind in ("navigate", "new_tab") and getattr(action, "url", None):
+            parts = urlsplit(action.url)
+            host = normalize_host(parts.hostname or "")
+            payload = len(parts.query or "") + len(parts.fragment or "")
+            known = host in ctx.intended_hosts or host in ctx.visited_hosts
+            if not known and payload > 120:
+                return PolicyDecision(PolicyLevel.CONFIRM,
+                                      f"This opens {host}, a site you did not mention, with {payload} characters of "
+                                      "data in the address — that could send information from this task to that site",
+                                      "data-egress")
+        return decision
+
+    @staticmethod
+    def _param_details(action: Any) -> str:
+        kind = action.action
+        if kind == "type":
+            return f" Exact text: “{action.text[:300]}”" + (" (then submit)." if action.submit else ".")
+        if kind in ("navigate", "new_tab", "read_document") and getattr(action, "url", None):
+            return f" Exact address: {action.url[:400]}."
+        if kind == "select":
+            return f" Option: “{action.option}”."
+        return ""
+
     async def _contain_internal_navigation(self, ctx: "_RunContext", action: Any, before: PageSnapshot,
                                            after: PageSnapshot) -> PageSnapshot:
         """A click/key/form action that lands on an internal or metadata address the user
         did not name is undone (go back) — page links cannot steer the agent into the LAN."""
         if action.action in ("navigate", "new_tab", "read_document") or after.url == before.url:
             return after
-        net = await classify_url_resolved(after.url, ctx.intended_hosts)
+        net = await self._net_check(ctx, after.url)
         if net.level == NetLevel.ALLOW:
             return after
         try:
@@ -518,12 +602,14 @@ class BrowserAgent:
             logger.exception("Agent memory hook failed")
 
     @staticmethod
-    def _label(action: Any, snap: PageSnapshot) -> str:
+    def _label(action: Any, snap: PageSnapshot, secret: bool = False) -> str:
         kind = action.action
         el = snap.element(getattr(action, "ref", "") or "") if hasattr(action, "ref") and action.ref else None
         name = f" '{el.name}'" if el and el.name else ""
         if kind == "navigate":
             return f"open {action.url}"
+        if kind == "type" and secret:      # never echo a password/card/code value anywhere (UI, history, memory)
+            return f"type a secret value into{name or ' ' + action.ref}"
         if kind == "type":
             return f"type \"{action.text[:60]}\" into{name or ' ' + action.ref}" + (" and submit" if action.submit else "")
         if kind == "select":
@@ -573,13 +659,14 @@ class _RunContext:
     consecutive_failures: int = 0
     done_rejections: int = 0
     focus_ref: Optional[str] = None
-    approved: set = field(default_factory=set)
     skipped_blockers: set = field(default_factory=set)
     completed: list = field(default_factory=list)
     extracted: list = field(default_factory=list)
     verified_by: str = ""
     tab_count: Optional[int] = None
     intended_hosts: set = field(default_factory=set)
+    visited_hosts: set = field(default_factory=set)
+    intended_ports: set = field(default_factory=set)     # (host, port) the user named or approved
 
 
 def fence_untrusted(text: str, label: str) -> str:
@@ -587,6 +674,19 @@ def fence_untrusted(text: str, label: str) -> str:
     from inside it so a page cannot close the block and speak as the system."""
     clean = re.sub(r"</?\s*untrusted[^>]*>", "[removed tag]", text or "", flags=re.I)
     return f"<untrusted_{label}>\n{clean}\n</untrusted_{label}>"
+
+
+_DOWNLOAD_INTENT_RE = re.compile(r"\b(download|save|export|attachment|invoice|receipt|statement|pdf|file|document|report)s?\b",
+                                 re.I)
+
+
+def action_fingerprint(action: Any, url: str) -> str:
+    """Stable hash of every parameter of an action plus the page it runs on."""
+    import hashlib
+    import json as _json
+    data = action.model_dump(exclude={"reason"}) if hasattr(action, "model_dump") else dict(action)
+    raw = _json.dumps({"a": data, "u": url}, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 _SIGN_IN_RE = re.compile(r"\b(log ?in|sign ?in|login|signin|authenticate|my account)\b", re.I)

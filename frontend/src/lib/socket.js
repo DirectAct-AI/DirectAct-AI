@@ -1,11 +1,11 @@
 /**
- * One live WebSocket per active conversation (/ws/{session_id}?token=…).
+ * One live WebSocket per active conversation (/ws/{session_id}).
+ * The browser sends the HttpOnly session cookie on the upgrade; no token is ever in the URL or in JS.
  * Every task, step, intervention and screenshot in the UI arrives here.
  * Messages typed while (re)connecting are queued, never dropped.
  */
 import { useEffect } from 'react';
 import { useApp } from '../store/app.js';
-import { getToken } from './api.js';
 
 const BASE_RECONNECT_MS = 2000;
 const MAX_RECONNECT_MS = 30000;
@@ -17,10 +17,8 @@ function wsUrl(sessionId) {
   return `${proto}://${location.host}/ws/${encodeURIComponent(sessionId)}`;
 }
 
-/** The JWT travels in Sec-WebSocket-Protocol, never in the URL (URLs end up in logs). */
 function wsProtocols() {
-  const token = getToken();
-  return token ? [WS_SUBPROTOCOL, token] : [WS_SUBPROTOCOL];
+  return [WS_SUBPROTOCOL];
 }
 
 export function handleEvent(evt, sid, store = useApp.getState()) {
@@ -126,7 +124,13 @@ class SessionSocket {
     ws.onclose = (e) => {
       if (this.ws !== ws) return;
       this.ws = null;
-      if ([4001, 4003, 4004].includes(e.code)) { useApp.getState().setWsStatus('error'); return; }
+      if (e.code === 4001) {
+        // Session ended (signed out here or on another device, or expired): re-check sign-in.
+        useApp.getState().setWsStatus('error');
+        import('../store/auth.js').then((m) => m.useAuth.getState().check()).catch(() => {});
+        return;
+      }
+      if ([4003, 4004].includes(e.code)) { useApp.getState().setWsStatus('error'); return; }
       useApp.getState().setWsStatus('disconnected');
       const delay = Math.min(BASE_RECONNECT_MS * 1.6 ** this.attempt, MAX_RECONNECT_MS);
       this.attempt += 1;

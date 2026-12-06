@@ -2,6 +2,7 @@
 Database Models for DirectAct-AI
 """
 import uuid
+from typing import Optional
 from datetime import datetime
 from sqlalchemy import (
     String, Text, DateTime, Boolean, Integer, Float, JSON, ForeignKey, Enum
@@ -130,3 +131,19 @@ class ActionLog(Base):
 
     # Relationships
     session: Mapped["Session"] = relationship(back_populates="actions")
+
+
+
+class AuthSession(Base):
+    """Server-side login session. The browser only holds an opaque random token in an HttpOnly
+    cookie; the database stores its SHA-256, never the token itself."""
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)            # sha256(token)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    user_agent: Mapped[str] = mapped_column(String(200), default="")

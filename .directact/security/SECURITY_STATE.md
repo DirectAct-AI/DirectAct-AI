@@ -1,7 +1,11 @@
-# Security Hardening — State (2026-12-06)
-- Phases 1–11 done: inspection, research (OWASP LLM Top 10 2025/2026, OWASP SSRF cheat sheet, Chrome 136
-  remote-debugging change, python-jose advisories), threat model, findings SEC-01…SEC-20, implementation, tests, docs.
-- Completed fixes: SEC-01–09, 11–16 (revocation part), 20. Accepted: SEC-10, 17, 18. Partial: SEC-16 (storage), SEC-19.
-- Exact next task: serve `frontend/dist` from FastAPI and switch start.ps1 to it (SEC-19), then HttpOnly-cookie auth.
-- Users must reinstall deps after pulling: `pip install -r backend/requirements.txt` (PyJWT replaces python-jose;
-  google-generativeai 0.8.5; protobuf 5.29.6) and `npm install` in frontend/ (start.ps1 does the npm part).
+# Security Hardening — State (2026-12-06, final hardening milestone)
+- Milestone 1 (commit 141324e): SEC-01…SEC-20.
+- Milestone 2 (this work): SEC-21…SEC-39 implemented and tested; docs updated (FINDINGS, AUDIT_REPORT, THREAT_MODEL,
+  IMPLEMENTATION_PLAN, TEST_REPORT, RESIDUAL_RISKS, INCIDENT_RESPONSE, FINAL_SECURITY_HARDENING_REPORT).
+- Test status: real-Chrome suite 227 passed / 1 skipped; VM suite 193 passed / 35 skipped; frontend 15 passed, lint
+  clean, build OK; e2e 11/11; pip-audit / npm audit / bandit clean.
+- NOT RUN: Windows host, live AI model, HTTPS deployment, WebRTC fixture.
+- After pulling: `pip install -r backend/requirements.txt`, run `start.ps1` (it builds the frontend; the app is then
+  at http://127.0.0.1:8000). Everyone signs in again once (old tokens are retired). New passwords need 15+ chars.
+- Exact next task: run `start.ps1` and `pytest -q` on the Windows PC and record the result in SECURITY_TEST_REPORT.md.
+- Nothing has been pushed; the user pushes with `git push origin main` from their own terminal.

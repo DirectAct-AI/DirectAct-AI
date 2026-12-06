@@ -67,6 +67,15 @@ async def create_session(
     current_user: User = Depends(get_current_user),
 ):
     """Create a new chat session owned by the authenticated user."""
+    from sqlalchemy import func as _f
+    from app.core.config import settings
+    from app.core.rate_limit import enforce
+    enforce(f"new-conversation:{current_user.id}", limit=60, window_s=3600,
+            message="You are creating conversations too quickly. Wait a little.")
+    owned = (await db.execute(select(_f.count()).select_from(SessionModel)
+                              .where(SessionModel.user_id == str(current_user.id)))).scalar_one()
+    if owned >= settings.max_conversations_per_user:
+        raise HTTPException(status_code=409, detail=f"You have {owned} conversations, the maximum. Delete some to start new ones.")
     # FIX: set user_id so the session belongs to the creating user
     session = SessionModel(
         id=str(uuid.uuid4()),

@@ -9,6 +9,7 @@ import { toast } from '../../components/ui/Toast.jsx';
 import { useBrowser } from '../../store/browser.js';
 import { browserApi } from '../../lib/api.js';
 import { LiveView } from '../workspace/LiveView.jsx';
+import { NetworkAccessCard } from './NetworkAccessCard.jsx';
 import { cx } from '../../lib/format.js';
 
 const SWATCH = ['#FF5B1F', '#22C7B2', '#F5B53D', '#4F8CFF', '#E4577B', '#8BC34A', '#00A3E0', '#C08A5B'];
@@ -103,6 +104,7 @@ export default function BrowserPage() {
               {status?.connected && <Button variant="ghost" className="text-danger" disabled={busy} onClick={closeChrome}><Power size={16} /> Quit Chrome</Button>}
             </div>
           </div>
+          <NetworkAccessCard />
           <div>
             <h3 className="mb-2.5 font-sans text-[12px] font-semibold uppercase tracking-[0.08em] text-faint">Latest view from a task</h3>
             <LiveView />

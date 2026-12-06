@@ -107,6 +107,7 @@ def env(tmp_path, monkeypatch):
     mgr = PersistentBrowserSessionManager(
         authorizations=store, launcher=launcher, playwright_factory=factory,
         data_dir=tmp_path / "data", profile_lookup=lambda pid: PROFILE if pid == "Profile 2" else None,
+        transport="tcp", egress_proxy=False,  # unit tests of the TCP attach path (pipe mode: test_browser_pipe_proxy.py)
     )
     monkeypatch.setattr(mgr, "endpoint_alive", fake_alive)
     orig_launch = launcher.launch

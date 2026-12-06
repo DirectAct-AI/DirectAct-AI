@@ -4,7 +4,8 @@ WebSocket Route — Phase 2–4: Full pipeline integration.
   - Hybrid Task Router classification
   - Orchestrator → Security Guard → Action Log
   - Viewport screenshot streaming
-  - JWT authentication via ?token= query parameter
+  - Session authentication: HttpOnly cookie (browsers) or opaque token in the subprotocol (CLI)
+  - Per-message session revalidation; sign-out closes the socket (4001)
   - Per-user session ownership enforcement
 """
 import json
@@ -13,13 +14,13 @@ import random
 import logging
 import asyncio
 from datetime import datetime
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.websocket_manager import manager
 from app.core.database import AsyncSessionLocal
-from app.core.auth_utils import get_user_from_token_string
+from app.core.auth_utils import origin_allowed, session_still_valid, user_for_websocket
 from app.models.models import Message, MessageRole, Session as SessionModel
 from app.services.llm_service import llm_service, strip_planner_artifacts
 from app.services.orchestrator import orchestrator
@@ -34,31 +35,32 @@ router = APIRouter()
 
 
 @router.websocket("/ws/{session_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    session_id: str,
-    token: str = Query(default=""),
-):
+async def websocket_endpoint(websocket: WebSocket, session_id: str):
     """
-    WebSocket endpoint — real-time, full-pipeline communication.
-    Requires a valid JWT token passed as ?token=<jwt> query parameter.
-    Rejects connections for sessions not owned by the authenticated user.
+    Real-time channel for one conversation.
+
+    Authentication happens on the handshake: the browser's HttpOnly session cookie
+    (Origin must be an allowed app origin), or for non-browser clients an opaque
+    session token as the second Sec-WebSocket-Protocol value. Tokens are never
+    accepted in the URL. Every incoming message re-checks the session, and signing
+    out closes the socket with code 4001.
     """
     # ── 1. Authenticate ──────────────────────────────────────────────────────
-    # Preferred: token in the Sec-WebSocket-Protocol header ("directact.v1, <jwt>") so
-    # it never appears in URLs, access logs or proxy logs. ?token= is kept for old clients.
     subprotocol, header_token = _token_from_subprotocol(websocket.headers.get("sec-websocket-protocol", ""))
-    if not _origin_allowed(websocket.headers.get("origin"), websocket.headers.get("host")):
+    if websocket.query_params.get("token"):
+        await websocket.close(code=4001, reason="Tokens in URLs are not accepted")
+        logger.warning("WS rejected (token in query string): session=%s", session_id)
+        return
+    if not origin_allowed(websocket.headers.get("origin"), websocket.headers.get("host")):
         await websocket.close(code=4003, reason="Origin not allowed")
         logger.warning("WS rejected (origin %r): session=%s", websocket.headers.get("origin"), session_id)
         return
     async with AsyncSessionLocal() as auth_db:
-        user = await get_user_from_token_string(header_token or token, auth_db)
+        user, auth_sid = await user_for_websocket(websocket, auth_db, header_token)
 
     if user is None:
-        # Close with policy-violation code so the client knows it's auth failure
         await websocket.close(code=4001, reason="Authentication required")
-        logger.warning(f"WS rejected (no auth): session={session_id}")
+        logger.warning("WS rejected (no auth): session=%s", session_id)
         return
 
     user_id = str(user.id)
@@ -84,7 +86,7 @@ async def websocket_endpoint(
         return
 
     # ── 3. Accept & Run ──────────────────────────────────────────────────────
-    await manager.connect(websocket, session_id, subprotocol=subprotocol)
+    await manager.connect(websocket, session_id, subprotocol=subprotocol, auth_session_id=auth_sid, user_id=user_id)
     logger.info(f"WS connected: session={session_id}, user={user_id}")
 
     # Run the optional greeting in the background. This lets the receive loop
@@ -107,6 +109,11 @@ async def websocket_endpoint(
     try:
         while True:
             data = await websocket.receive_text()
+            if not await session_still_valid(auth_sid):
+                manager.disconnect(websocket, session_id)
+                await websocket.close(code=4001, reason="Session ended")
+                logger.info("WS closed (session no longer valid): session=%s", session_id)
+                return
             if len(data) > MAX_WS_FRAME_CHARS:
                 await manager.send_error(session_id, "Message too large.")
                 continue
@@ -179,7 +186,7 @@ MAX_CHAT_CHARS = 8_000
 
 
 def _token_from_subprotocol(header: str) -> tuple[str | None, str | None]:
-    """Parse "directact.v1, <jwt>" → ("directact.v1", jwt)."""
+    """Parse "directact.v1, <opaque session token>" → ("directact.v1", token)."""
     parts = [p.strip() for p in (header or "").split(",") if p.strip()]
     if WS_SUBPROTOCOL in parts:
         others = [p for p in parts if p != WS_SUBPROTOCOL]
@@ -187,19 +194,7 @@ def _token_from_subprotocol(header: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _origin_allowed(origin: str | None, host_header: str | None) -> bool:
-    """Cross-site WebSocket hijacking guard. Browsers always send Origin on upgrades:
-    only the configured app origins or the backend's own origin may connect.
-    Non-browser clients (tests, CLI) send no Origin and still need a valid token."""
-    if not origin:
-        return True
-    from urllib.parse import urlsplit
-    if origin.rstrip("/") in {o.rstrip("/") for o in settings.cors_origins}:
-        return True
-    try:
-        return bool(host_header) and urlsplit(origin).netloc.lower() == host_header.lower()
-    except ValueError:
-        return False
+_origin_allowed = origin_allowed   # kept for older imports
 
 
 GREETING_MESSAGES = [

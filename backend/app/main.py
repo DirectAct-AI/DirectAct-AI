@@ -79,13 +79,12 @@ app.add_middleware(
 app.include_router(api_router)
 app.include_router(ws_router)
 
-# Root redirect to health
-@app.get("/", tags=["root"])
-async def root():
-    return {
-        "app": settings.app_name,
-        "version": settings.app_version,
-        "status": "running",
-        "docs": "/docs",
-        "health": "/api/v1/health",
-    }
+# The built React app (production). Registered last so API and WebSocket routes win.
+from pathlib import Path  # noqa: E402
+from app.core.spa import default_dist_dir, mount_spa  # noqa: E402
+
+if not (settings.serve_frontend and mount_spa(app, Path(settings.frontend_dist_dir) if settings.frontend_dist_dir
+                                                  else default_dist_dir())):
+    @app.get("/", tags=["root"])
+    async def root():
+        return {"app": settings.app_name, "status": "running", "health": "/api/v1/health"}

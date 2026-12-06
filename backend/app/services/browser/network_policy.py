@@ -74,15 +74,28 @@ def _as_ip(host: str) -> Optional[ipaddress._BaseAddress]:
     return ip
 
 
+_LOCAL_NETS = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",   # loopback, RFC 1918, CGNAT
+    "::1/128", "fc00::/7",                                                                # IPv6 loopback, ULA
+)]
+
+
 def _ip_level(ip) -> Optional[NetLevel]:
+    """BLOCK: metadata, link-local, unspecified, multicast, reserved and every other special-purpose range.
+    CONFIRM: genuinely local networks (loopback, RFC 1918, CGNAT, IPv6 ULA). None: public."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _ip_level(ip.ipv4_mapped)
+        if ip.sixtofour is not None or ip.teredo is not None:
+            return NetLevel.BLOCK          # tunnelled addresses can smuggle an internal IPv4 address
     if str(ip) in _METADATA_HOSTS:
         return NetLevel.BLOCK
     if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
         return NetLevel.BLOCK
-    if ip.is_loopback or ip.is_private or (isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT):
+    if any(ip in net for net in _LOCAL_NETS if net.version == ip.version):
         return NetLevel.CONFIRM
-    if ip.is_reserved:
-        return NetLevel.BLOCK
+    if ip.is_reserved or ip.is_private or not ip.is_global:
+        return NetLevel.BLOCK              # documentation, benchmarking, 240/4, 0/8, NAT64 well-known, …
     return None
 
 
@@ -98,6 +111,27 @@ def hosts_in_text(text: str) -> set[str]:
                          text or "", re.I):
         found.add(normalize_host(m.group(1)))
     return {h for h in found if h}
+
+
+def host_ports_in_text(text: str) -> list[tuple[str, Optional[int]]]:
+    """(host, port|None) pairs the user named: URLs keep their port (or scheme default), bare hosts get None."""
+    out: list[tuple[str, Optional[int]]] = []
+    for m in re.finditer(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", text or "", re.I):
+        try:
+            p = urlsplit(m.group(0))
+            host = normalize_host(p.hostname or "")
+            port = p.port or {"http": 80, "https": 443}.get(p.scheme.lower())
+        except ValueError:
+            continue
+        if host:
+            out.append((host, port))
+    for m in re.finditer(r"(?<![\w@/.:-])((?:[a-z0-9-]+\.)+[a-z]{2,}|localhost|\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\b",
+                         text or "", re.I):
+        host = normalize_host(m.group(1))
+        port = int(m.group(2)) if m.group(2) else None
+        if host and (host, port) not in out:
+            out.append((host, port))
+    return out
 
 
 def classify_url(url: str, intended_hosts: Iterable[str] = ()) -> NetDecision:

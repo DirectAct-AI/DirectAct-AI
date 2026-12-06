@@ -1,4 +1,7 @@
 # DirectAct-AI — one-click local startup (Windows)
+#   .\start.ps1        builds the frontend and serves everything from the backend on http://127.0.0.1:8000
+#   .\start.ps1 -Dev   development only: also runs the Vite dev server (hot reload) on http://127.0.0.1:5173
+param([switch]$Dev)
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 
@@ -104,9 +107,22 @@ function Wait-Backend([int]$Attempts = 90) {
     return $false
 }
 
+# --- Production build of the frontend (served by the backend) ---
+if (-not $Dev) {
+    Push-Location (Join-Path $Root 'frontend')
+    Write-Host 'Building the frontend (npm run build) ...' -ForegroundColor Green
+    npm run build
+    if ($LASTEXITCODE -ne 0) {
+        Pop-Location
+        Write-Host 'ERROR: Frontend build failed.' -ForegroundColor Red
+        exit 1
+    }
+    Pop-Location
+}
+
 # --- Clear stale app processes left behind by prior runs ---
 Stop-AppProcessOnPort -Port 8000 -ProcessPattern 'uvicorn|app\.main:app'
-Stop-AppProcessOnPort -Port 5173 -ProcessPattern 'vite|npm run dev'
+if ($Dev) { Stop-AppProcessOnPort -Port 5173 -ProcessPattern 'vite|npm run dev' }
 
 # --- Start backend (idempotent) ---
 if (Test-ListeningPort 8000) {
@@ -139,36 +155,34 @@ if (Test-ListeningPort 8000) {
     }
 }
 
-# --- Start frontend (idempotent) ---
-if (Test-ListeningPort 5173) {
-        Write-Host 'FRONTEND already running on http://127.0.0.1:5173 — reusing it.' -ForegroundColor Yellow
+# --- Frontend ---
+if ($Dev) {
+    # Development only. The Vite dev server is never used for normal (production) runs.
+    if (Test-ListeningPort 5173) {
+        Write-Host 'FRONTEND dev server already running on http://127.0.0.1:5173 — reusing it.' -ForegroundColor Yellow
+    } else {
+        Write-Host 'Starting FRONTEND dev server on http://127.0.0.1:5173 (development mode) ...' -ForegroundColor Yellow
+        $logDir = Join-Path $Root 'logs'
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        Start-Process -FilePath 'cmd.exe' `
+            -ArgumentList @('/c', 'npm run dev -- --host 127.0.0.1') `
+            -WorkingDirectory (Join-Path $Root 'frontend') `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $logDir 'frontend.out.log') `
+            -RedirectStandardError (Join-Path $logDir 'frontend.err.log') | Out-Null
+        for ($i = 0; $i -lt 20 -and -not (Test-ListeningPort 5173); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-ListeningPort 5173)) {
+            Write-Host 'ERROR: Frontend dev server did not become ready on port 5173.' -ForegroundColor Red
+            exit 1
+        }
+    }
+    $AppUrl = 'http://127.0.0.1:5173'
 } else {
-    Write-Host 'Starting FRONTEND on http://127.0.0.1:5173 ...' -ForegroundColor Green
-    $logDir = Join-Path $Root 'logs'
-    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    Start-Process -FilePath 'cmd.exe' `
-        -ArgumentList @('/c', 'npm run dev -- --host 127.0.0.1') `
-        -WorkingDirectory (Join-Path $Root 'frontend') `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput (Join-Path $logDir 'frontend.out.log') `
-        -RedirectStandardError (Join-Path $logDir 'frontend.err.log') | Out-Null
-    for ($i = 0; $i -lt 20 -and -not (Test-ListeningPort 5173); $i++) {
-        Start-Sleep -Seconds 1
-    }
-    if (-not (Test-ListeningPort 5173)) {
-        Write-Host 'ERROR: Frontend did not become ready on port 5173.' -ForegroundColor Red
-        exit 1
-    }
+    $AppUrl = 'http://127.0.0.1:8000'
 }
 
 Write-Host ''
-Write-Host 'Done! Open these URLs:' -ForegroundColor Green
-Write-Host '  1. Sign up / Login : http://127.0.0.1:5173/signup' -ForegroundColor White
-Write-Host '  2. Dashboard       : http://localhost:5173/dashboard' -ForegroundColor White
-Write-Host '  3. API docs        : http://127.0.0.1:8000/docs' -ForegroundColor White
+Write-Host "Done! Open $AppUrl" -ForegroundColor Green
+Write-Host "  Sign up / sign in : $AppUrl/signup" -ForegroundColor White
 Write-Host ''
-Write-Host 'Top bar mein Live dikhna chahiye (WebSocket connected).' -ForegroundColor Yellow
-Write-Host 'Agar Offline dikhe to backend terminal check karo.' -ForegroundColor Yellow
-Write-Host ''
-
-Start-Process 'http://127.0.0.1:5173/signup'
+Start-Process "$AppUrl/signup"

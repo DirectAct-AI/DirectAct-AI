@@ -34,6 +34,7 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
   build: {
     target: 'es2022',
+    sourcemap: false,                            // no source maps in the shipped build
     rollupOptions: {
       output: {
         manualChunks(id) {

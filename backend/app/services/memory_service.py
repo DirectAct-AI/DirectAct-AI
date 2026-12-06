@@ -197,10 +197,20 @@ class MemoryService:
             raise ValueError(f"unknown category {category}")
         if provenance not in PROVENANCE:
             raise ValueError(f"unknown provenance {provenance}")
+        # Trust is derived from provenance by code, never from the content: text that came from a
+        # website or document stays "external" forever and can't become a user preference.
+        trust = {"user_provided": "user", "verified": "agent_verified", "agent_summary": "agent_unverified",
+                 "observed": "external"}[provenance]
+        origin = None
+        if source_url:
+            from urllib.parse import urlsplit
+            origin = (urlsplit(source_url).hostname or None)
+        full_meta = {**redact_obj(meta or {}), "trust": trust, "origin": origin,
+                     "verified": provenance == "verified", "user_confirmed": provenance == "user_provided"}
         rec = MemoryRecord(user_id=user_id, category=category, provenance=provenance,
                            title=redact(title)[:500], content=redact(content)[:20000],
                            source_url=redact(source_url) if source_url else None,
-                           task_id=task_id, session_id=session_id, meta=redact_obj(meta or {}))
+                           task_id=task_id, session_id=session_id, meta=full_meta)
         async with _session() as db:
             db.add(rec)
             await db.flush()
@@ -355,7 +365,8 @@ class MemoryService:
                 if terms and score == 0:
                     continue
                 hits[rec.id] = SearchHit("memory", rec.id, rec.title, _snippet(rec.content, terms), rec.category,
-                                         rec.provenance, None, rec.source_url, rec.task_id, rec.created_at, score)
+                                         rec.provenance, None, rec.source_url, rec.task_id, rec.created_at, score,
+                                         {"trust": (rec.meta or {}).get("trust", "external")})
             # tasks — instruction / outcome / sites
             tq = select(BrowserTask).where(BrowserTask.user_id == user_id)
             if since:

@@ -1,26 +1,22 @@
 import { create } from 'zustand';
-import { authApi, errorMessage, getToken, setToken } from '../lib/api.js';
+import { authApi, errorMessage, setCsrfToken } from '../lib/api.js';
 
-export const useAuth = create((set, get) => ({
+/** Session state. The session itself lives in an HttpOnly cookie the page cannot read. */
+export const useAuth = create((set) => ({
   user: null,
-  token: getToken(),
-  status: getToken() ? 'checking' : 'anonymous', // checking | authenticated | anonymous
+  status: 'checking', // checking | authenticated | anonymous
   error: null,
 
   async check() {
-    if (!get().token) { set({ status: 'anonymous' }); return; }
     set({ status: 'checking' });
     try {
-      const user = await authApi.me();
-      set({ user, status: 'authenticated', error: null });
+      const res = await authApi.session();
+      setCsrfToken(res.csrf_token);
+      set({ user: res.user, status: 'authenticated', error: null });
     } catch (err) {
-      if (err?.response?.status === 401 || err?.response?.status === 403) {
-        setToken(null);
-        set({ user: null, token: null, status: 'anonymous' });
-      } else {
-        // Server unreachable: keep the token, show the error; the user can retry.
-        set({ status: 'anonymous', error: errorMessage(err) });
-      }
+      setCsrfToken(null);
+      const code = err?.response?.status;
+      set({ user: null, status: 'anonymous', error: code === 401 || code === 403 ? null : errorMessage(err) });
     }
   },
 
@@ -28,8 +24,8 @@ export const useAuth = create((set, get) => ({
     set({ error: null });
     try {
       const res = await authApi.login({ email, password });
-      setToken(res.token);
-      set({ token: res.token, user: res.user, status: 'authenticated' });
+      setCsrfToken(res.csrf_token);
+      set({ user: res.user, status: 'authenticated' });
       return true;
     } catch (err) {
       set({ error: errorMessage(err, 'Sign-in failed. Check your email and password.') });
@@ -41,8 +37,8 @@ export const useAuth = create((set, get) => ({
     set({ error: null });
     try {
       const res = await authApi.register({ name, email, password });
-      setToken(res.token);
-      set({ token: res.token, user: res.user, status: 'authenticated' });
+      setCsrfToken(res.csrf_token);
+      set({ user: res.user, status: 'authenticated' });
       return true;
     } catch (err) {
       set({ error: errorMessage(err, 'Could not create the account.') });
@@ -50,11 +46,13 @@ export const useAuth = create((set, get) => ({
     }
   },
 
-  logout({ server = false } = {}) {
-    const token = getToken();
-    if (server && token) authApi.logout(token).catch(() => {});   // revoke issued tokens
-    setToken(null);
-    set({ user: null, token: null, status: 'anonymous', error: null });
+  /** server: end the session on the server; everywhere: end every session of this account. */
+  async logout({ server = false, everywhere = false } = {}) {
+    if (server) {
+      try { await (everywhere ? authApi.logoutAll() : authApi.logout()); } catch { /* already ended */ }
+    }
+    setCsrfToken(null);
+    set({ user: null, status: 'anonymous', error: null });
   },
 
   clearError() { set({ error: null }); },

@@ -151,3 +151,17 @@ async def test_document_fetch_never_follows_redirects_into_metadata(page, site):
     ], verify=lambda p: True)
     result, _ = await _run(page, llm, "read the report", f"{site}/", "u", answers=["Continue"])
     assert any("169.254.169.254" in h and "FAILED" in h for h in result.history)
+
+
+async def test_download_refused_when_user_storage_quota_is_full(page, site, monkeypatch):
+    """SEC-30: downloaded files count against a per-user quota."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "max_artifact_bytes_per_user", 10)      # 10 bytes: any PDF exceeds it
+    llm = ScriptedLLM([
+        lambda p: {"action": "download", "ref": ref(p, "Download contract")},
+        lambda p: {"action": "done", "summary": "tried"},
+    ], verify=lambda p: True)
+    result, task_id = await _run(page, llm, "download the contract file", f"{site}/", "u", answers=["Continue"])
+    assert any("storage limit" in h for h in result.history), result.history
+    folder = os.path.join(_TMP, "artifacts", "u", task_id)
+    assert not os.path.exists(folder) or os.listdir(folder) == []

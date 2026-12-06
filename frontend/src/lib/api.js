@@ -1,23 +1,21 @@
 /** Direct Act API client — every call goes to the real FastAPI backend (/api/v1). */
 import axios from 'axios';
 
-export const TOKEN_KEY = 'directact_token';
+// Sign-in uses an HttpOnly session cookie set by the server: this code never sees
+// the session token. The CSRF token for the session is kept in memory only.
+const LEGACY_TOKEN_KEY = 'directact_token';
+try { localStorage.removeItem(LEGACY_TOKEN_KEY); } catch { /* storage unavailable */ }
 
-export const getToken = () => {
-  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
-};
-export const setToken = (token) => {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch { /* storage unavailable */ }
-};
+let csrfToken = null;
+export const setCsrfToken = (t) => { csrfToken = t || null; };
 
-export const http = axios.create({ baseURL: '/api/v1', timeout: 30000 });
+export const http = axios.create({ baseURL: '/api/v1', timeout: 30000, withCredentials: true });
 
+const SAFE = new Set(['get', 'head', 'options']);
 http.interceptors.request.use((config) => {
-  const token = getToken();
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (csrfToken && !SAFE.has(String(config.method || 'get').toLowerCase())) {
+    config.headers['X-CSRF-Token'] = csrfToken;
+  }
   return config;
 });
 
@@ -48,8 +46,10 @@ export function errorMessage(err, fallback = 'Something went wrong. Please try a
 export const authApi = {
   register: (body) => http.post('/auth/register', body).then((r) => r.data),
   login: (body) => http.post('/auth/login', body).then((r) => r.data),
+  session: () => http.get('/auth/session').then((r) => r.data),
   me: () => http.get('/auth/me').then((r) => r.data),
-  logout: (token) => http.post('/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } }),
+  logout: () => http.post('/auth/logout'),
+  logoutAll: () => http.post('/auth/logout-all'),
 };
 
 // ── Conversations (sessions) + messages ──
@@ -67,6 +67,8 @@ export const browserApi = {
   revoke: (id) => http.delete(`/chrome/profiles/${encodeURIComponent(id)}/authorize`).then((r) => r.data),
   activate: (id) => http.post(`/chrome/profiles/${encodeURIComponent(id)}/activate`).then((r) => r.data),
   status: () => http.get('/browser/status').then((r) => r.data),
+  networkAllowlist: () => http.get('/browser/network-allowlist').then((r) => r.data.entries),
+  setNetworkAllowlist: (entries) => http.put('/browser/network-allowlist', { entries }).then((r) => r.data.entries),
   connect: () => http.post('/browser/connect', null, { timeout: 60000 }).then((r) => r.data),
   close: () => http.post('/browser/close', { confirm: true }).then((r) => r.data),
 };

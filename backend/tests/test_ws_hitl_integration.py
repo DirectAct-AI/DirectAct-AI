@@ -67,8 +67,9 @@ def client(monkeypatch):
     monkeypatch.setattr(browser_sessions, "close_browser", rec.close_browser)
     with TestClient(app) as c:
         email = f"u{time.time_ns()}@example.com"
-        r = c.post("/api/v1/auth/register", json={"name": "T", "email": email, "password": "secret123"})
+        r = c.post("/api/v1/auth/register", json={"name": "T", "email": email, "password": "correct horse battery staple"})
         token = r.json()["token"]
+        c.cookies.clear()          # this suite authenticates as a non-browser client (Bearer)
         sid = c.post("/api/v1/sessions", json={"name": "s"}, headers={"Authorization": f"Bearer {token}"}).json()["id"]
         yield c, token, sid, rec
         # Let background task jobs finish their DB writes before the app's event
@@ -101,7 +102,7 @@ def _chat_reply(ws):
 
 
 def _open(c, token, sid):
-    ws = c.websocket_connect(f"/ws/{sid}?token={token}")
+    ws = c.websocket_connect(f"/ws/{sid}", subprotocols=["directact.v1", token])
     return ws
 
 
@@ -245,7 +246,7 @@ def test_completed_task_is_in_memory_api_and_isolated(client):
     kinds = [e["kind"] for e in detail["events"]]
     assert "requested" in kinds and "intervention" in kinds and "user_response" in kinds and "outcome" in kinds
     other = c.post("/api/v1/auth/register", json={"name": "O", "email": f"o{time.time_ns()}@example.com",
-                                                   "password": "secret123"}).json()["token"]
+                                                   "password": "correct horse battery staple"}).json()["token"]
     ohdr = {"Authorization": f"Bearer {other}"}
     assert c.get(f"/api/v1/memory/tasks/{task['id']}", headers=ohdr).status_code == 404
     assert c.delete(f"/api/v1/memory/tasks/{task['id']}", headers=ohdr).status_code == 404
@@ -356,7 +357,7 @@ def test_resume_by_explicit_task_id_from_history_panel(client, monkeypatch):
     monkeypatch.setattr(engine, "run_task", run_task)
     a, b = f"a-{time.time_ns()}", f"b-{time.time_ns()}"
     other_token = c.post("/api/v1/auth/register", json={"name": "X", "email": f"x{time.time_ns()}@example.com",
-                                                         "password": "secret123"}).json()["token"]
+                                                         "password": "correct horse battery staple"}).json()["token"]
     other_uid = _user_id(c, other_token)
 
     async def seed():

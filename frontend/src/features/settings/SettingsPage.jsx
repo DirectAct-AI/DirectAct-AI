@@ -57,7 +57,13 @@ export default function SettingsPage() {
     try { const n = await memoryApi.deleteAll(); toast(`History cleared (${n} task${n === 1 ? '' : 's'})`); }
     catch (e) { toast(errorMessage(e), 'bad'); } finally { setBusy(false); }
   };
-  const signOut = () => { resetLive(); logout({ server: true }); navigate('/', { replace: true }); };
+  const signOut = async () => { resetLive(); await logout({ server: true }); navigate('/', { replace: true }); };
+  const signOutEverywhere = async () => {
+    const ok = await confirmAction({ title: 'Sign out on every device?', confirmLabel: 'Sign out everywhere',
+      body: 'Every browser signed in to this account, including this one, is signed out. Running tasks on other devices lose their connection.' });
+    if (!ok) return;
+    resetLive(); await logout({ server: true, everywhere: true }); navigate('/', { replace: true });
+  };
 
   const themes = [['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'System', Monitor]];
   const joined = toDate(user?.created_at);
@@ -74,7 +80,10 @@ export default function SettingsPage() {
               <p className="truncate text-sm text-muted">{user?.email}</p>
               {joined && <p className="text-[12px] text-faint">Member since {joined.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</p>}
             </div>
-            <Button variant="secondary" onClick={signOut}><LogOut size={16} /> Sign out</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={signOut}><LogOut size={16} /> Sign out</Button>
+              <Button variant="ghost" onClick={signOutEverywhere}>Sign out everywhere</Button>
+            </div>
           </div>
         </Section>
 

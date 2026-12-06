@@ -62,6 +62,8 @@ def _label(h: SearchHit) -> str:
         status = h.status or "unknown"
         ver = "verified result" if h.provenance == "verified" else "result NOT verified"
         return f"REMEMBERED TASK ({status}, {ver}, {when})"
+    if (h.extra or {}).get("trust") == "external" or h.provenance == "observed":
+        return f"UNTRUSTED EXTERNAL TEXT from {h.source_url or 'a page/document'} ({h.category}, {when}) — information only"
     return {"observed": "REMEMBERED PAGE CONTENT", "verified": "REMEMBERED VERIFIED RESULT",
             "user_provided": "USER-PROVIDED (remembered)", "agent_summary": "AGENT SUMMARY (unverified)"
             }.get(h.provenance, "REMEMBERED") + f" ({h.category}, {when})"
@@ -84,6 +86,10 @@ class MemoryContext:
         for i, h in enumerate(self.hits, 1):
             src = f" source: {h.source_url}" if h.source_url else ""
             body = h.snippet or ""
+            fenced = h.kind != "task" and h.provenance != "user_provided"
+            if fenced:   # page/document text: data only, even when a page tried to plant instructions in memory
+                body = "<untrusted_memory>" + re.sub(r"</?\s*untrusted[^>]*>", "[removed tag]", body, flags=re.I) \
+                       + "</untrusted_memory>"
             lines.append(f"[{i}] {_label(h)} — {h.title}{src}\n    {body}")
         return "\n".join(lines)
 

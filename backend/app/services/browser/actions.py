@@ -195,6 +195,96 @@ class ActionResult(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
 
+async def _preflight_redirects(url: str, intended_hosts, max_hops: int = 5) -> None:
+    """Opt-in TCP mode only (no egress proxy): walk the redirect chain WITHOUT cookies or
+    credentials and refuse if any hop leads to a blocked or unapproved internal address.
+    Partial mitigation: a server can answer the later in-browser request differently."""
+    import httpx
+    from urllib.parse import urljoin
+    from app.services.browser.network_policy import NetLevel, classify_url_resolved
+    current = url
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=10.0,
+                                 headers={"User-Agent": "DirectAct-preflight"}) as client:
+        for _ in range(max_hops + 1):
+            net = await classify_url_resolved(current, intended_hosts)
+            if net.level != NetLevel.ALLOW:
+                raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                                  f"Not fetching: the document leads to {current[:120]} ({net.reason})")
+            try:
+                resp = await client.head(current)
+                if resp.status_code in (405, 501):
+                    resp = await client.get(current, headers={"Range": "bytes=0-0"})
+            except httpx.HTTPError:
+                return            # unreachable from here: Chrome will report the real error
+            if resp.status_code not in (301, 302, 303, 307, 308) or "location" not in resp.headers:
+                return
+            current = urljoin(current, resp.headers["location"])
+            if not re.match(r"^https?://", current, re.I):
+                raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, "The document redirects to a non-web address")
+    raise ActionError(ActionErrorKind.NAVIGATION_FAILED, "Too many redirects")
+
+
+async def _load_in_chrome(page: Any, url: str, max_bytes: int,
+                          intended_hosts=frozenset()) -> tuple[int, dict, bytes]:
+    """Fetch a URL through Chrome itself via CDP and stream it with a hard size cap.
+
+    Default (pipe) mode: Chrome's traffic goes through the egress proxy, which re-checks every
+    hop, redirects included, at connection time with DNS pinning. Opt-in TCP mode has no proxy,
+    so the redirect chain is pre-checked without cookies first (see _preflight_redirects)."""
+    import base64
+    from app.services.browser import egress_proxy
+    if egress_proxy.proxy_for(page.context) is None:
+        await _preflight_redirects(url, intended_hosts)
+    cdp = await page.context.new_cdp_session(page)
+    try:
+        tree = await cdp.send("Page.getFrameTree")
+        frame_id = tree["frameTree"]["frame"]["id"]
+        res = await cdp.send("Network.loadNetworkResource", {
+            "frameId": frame_id, "url": url,
+            "options": {"disableCache": False, "includeCredentials": True},
+        })
+        resource = res.get("resource", {})
+        if not resource.get("success"):
+            status = int(resource.get("httpStatusCode") or 0)
+            hdrs = {str(k).lower(): str(v) for k, v in (resource.get("headers") or {}).items()}
+            if status == 403 and hdrs.get("x-direct-act-blocked"):
+                raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                                  "Blocked by Direct Act's network policy (private/metadata address or redirect into one)")
+            if status >= 400:
+                return status, {}, b""
+            raise ActionError(ActionErrorKind.NAVIGATION_FAILED,
+                              f"Chrome could not load the document ({resource.get('netErrorName') or 'network error'}) "
+                              "— blocked by Direct Act's network policy or unreachable")
+        headers = {str(k).lower(): str(v) for k, v in (resource.get("headers") or {}).items()}
+        if int(headers.get("content-length") or 0) > max_bytes:
+            raise ActionError(ActionErrorKind.INVALID_TARGET, "Document is too large to read (over 25 MB)")
+        stream = resource.get("stream")
+        chunks, total = [], 0
+        if stream:
+            try:
+                while True:
+                    part = await cdp.send("IO.read", {"handle": stream, "size": 1 << 20})
+                    data = part.get("data") or ""
+                    raw = base64.b64decode(data) if part.get("base64Encoded") else data.encode("latin-1", "replace")
+                    total += len(raw)
+                    if total > max_bytes:
+                        raise ActionError(ActionErrorKind.INVALID_TARGET, "Document is too large to read (over 25 MB)")
+                    chunks.append(raw)
+                    if part.get("eof"):
+                        break
+            finally:
+                try:
+                    await cdp.send("IO.close", {"handle": stream})
+                except Exception:
+                    pass
+        return int(resource.get("httpStatusCode") or 200), headers, b"".join(chunks)
+    finally:
+        try:
+            await cdp.detach()
+        except Exception:
+            pass
+
+
 def guard_destination(url: str, intended_hosts=()) -> None:
     """Executor-level URL guard (defense in depth; the policy layer decides approvals)."""
     from app.services.browser.network_policy import NetLevel, classify_url
@@ -263,32 +353,19 @@ class BrowserActionExecutor:
         if not re.match(r"^https?://", url, re.I):
             raise ActionError(ActionErrorKind.INVALID_TARGET, f"Cannot read a document from '{url[:80]}'")
         guard_destination(url, intended_hosts)
-        # Fetched through the browser context: the user's own authorized session is
-        # used by Chrome; DirectAct never reads or stores cookies. Redirects are followed
-        # manually so every hop passes the network policy (no redirect into the LAN).
-        from urllib.parse import urljoin
         from app.services.browser.network_policy import NetLevel, classify_url_resolved
-        resp = None
-        for _hop in range(6):
-            net = await classify_url_resolved(url, intended_hosts)
-            if net.level != NetLevel.ALLOW:
-                raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
-                                  f"Not fetching {net.host or url}: {net.reason}. Ask the user to open it themselves.")
-            resp = await page.context.request.get(url, timeout=30000, max_redirects=0)
-            if resp.status in (301, 302, 303, 307, 308) and resp.headers.get("location"):
-                url = urljoin(url, resp.headers["location"])
-                continue
-            break
-        else:
-            raise ActionError(ActionErrorKind.NAVIGATION_FAILED, "Too many redirects")
-        if resp.status >= 400:
-            raise ActionError(ActionErrorKind.NAVIGATION_FAILED, f"{url} answered HTTP {resp.status}")
-        length = int(resp.headers.get("content-length") or 0)
-        if length > MAX_DOCUMENT_BYTES:
-            raise ActionError(ActionErrorKind.INVALID_TARGET, "Document is too large to read (over 25 MB)")
-        body = await resp.body()
+        net = await classify_url_resolved(url, intended_hosts)
+        if net.level != NetLevel.ALLOW:
+            raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                              f"Not fetching {net.host or url}: {net.reason}. Ask the user to open it themselves.")
+        # Loaded BY CHROME (CDP Network.loadNetworkResource): the request uses Chrome's own network
+        # stack and the user's session inside the browser, passes through the egress proxy (every
+        # redirect hop is re-validated there with DNS pinning), and no cookie ever leaves Chrome.
+        status, headers, body = await _load_in_chrome(page, url, MAX_DOCUMENT_BYTES, intended_hosts)
+        if status >= 400:
+            raise ActionError(ActionErrorKind.NAVIGATION_FAILED, f"{url} answered HTTP {status}")
         try:
-            doc = await extract_document_async(body, resp.headers.get("content-type"), url.split("?")[0])
+            doc = await extract_document_async(body, headers.get("content-type"), url.split("?")[0])
         except DocumentError as exc:
             raise ActionError(ActionErrorKind.INVALID_TARGET, str(exc)) from exc
         text = doc.passages(action.query, action.pages)
@@ -330,6 +407,13 @@ class BrowserActionExecutor:
             raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
                               f"Refused to keep '{name}': {size // (1024 * 1024)} MB is over the "
                               f"{MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB download limit")
+        used = _dir_bytes(os.path.dirname(folder))       # every task folder of this user
+        if used > settings_quota_bytes():
+            os.remove(target)
+            raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                              f"Refused to keep '{name}': your downloaded files would use more than "
+                              f"{_fmt_bytes(settings_quota_bytes())}, your storage limit. Delete old history in "
+                              "Settings first.")
         try:
             os.chmod(target, 0o600)
         except OSError:
@@ -419,3 +503,29 @@ class BrowserActionExecutor:
                 await asyncio.sleep(action.seconds)
             return ActionResult(detail="Waited", page=page)
         raise ActionError(ActionErrorKind.INVALID_TARGET, f"'{kind}' is not an executable action")
+
+
+def settings_quota_bytes() -> int:
+    from app.core.config import settings
+    return int(settings.max_artifact_bytes_per_user)
+
+
+def _fmt_bytes(n: int) -> str:
+    for unit, size in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if n >= size:
+            return f"{n / size:.0f} {unit}"
+    return f"{n} bytes"
+
+
+def _dir_bytes(path: str) -> int:
+    """Total size of regular files under path (symlinks not followed)."""
+    import os
+    total = 0
+    for root, _dirs, files in os.walk(path, followlinks=False):
+        for f in files:
+            try:
+                st = os.lstat(os.path.join(root, f))
+                total += st.st_size
+            except OSError:
+                pass
+    return total

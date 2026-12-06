@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-vi.mock('../api.js', () => ({ getToken: () => 't' }));
 const { handleEvent } = await import('../socket.js');
 const { useApp } = await import('../../store/app.js');
 

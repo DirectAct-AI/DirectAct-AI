@@ -139,10 +139,13 @@ class _Connection:
     profile_id: str
     user_data_dir: Path
     port: int
-    browser: Any                     # playwright Browser (CDP)
+    browser: Any                     # playwright Browser (CDP); None in pipe mode (persistent context)
     context: Any                     # default persistent BrowserContext
     connected_at: float = field(default_factory=time.time)
     launched_by_us: bool = False
+    transport: str = "tcp"
+    proxy: Any = None                # EgressProxy guarding this Chrome's network traffic
+    closed: bool = False
 
 
 @dataclass
@@ -155,7 +158,9 @@ class BrowserStatus:
     launched_by_directact: bool = False
 
     def as_dict(self) -> dict:
-        return self.__dict__.copy()
+        """Public view: no CDP port or filesystem paths (endpoint details are not exposed)."""
+        return {"connected": self.connected, "profile_id": self.profile_id, "tabs": self.tabs,
+                "launched_by_directact": self.launched_by_directact}
 
 
 PlaywrightFactory = Callable[[], Awaitable[Any]]
@@ -177,7 +182,13 @@ class PersistentBrowserSessionManager:
         playwright_factory: Optional[PlaywrightFactory] = None,
         data_dir: Optional[Path] = None,
         profile_lookup: Callable[[str], Any] = find_profile,
+        transport: Optional[str] = None,
+        egress_proxy: Optional[bool] = None,
+        allowlist_lookup: Optional[Callable[[str], list]] = None,
     ) -> None:
+        self.transport = (transport or settings.browser_cdp_transport or "pipe").lower()
+        self.use_egress_proxy = settings.browser_egress_proxy if egress_proxy is None else egress_proxy
+        self._allowlist_lookup = allowlist_lookup
         self._auth = authorizations or profile_authorizations
         self._launcher = launcher or ChromeLauncher()
         self._pw_factory = playwright_factory or _default_playwright_factory
@@ -277,9 +288,24 @@ class PersistentBrowserSessionManager:
             if conn is not None:
                 logger.info("CDP connection for %s was lost — reconnecting", chosen)
                 self._connections.pop(key, None)
+            self._enforce_quota(user_id)
             conn = await self._open(user_id, chosen)
             self._connections[key] = conn
             return self._status(conn)
+
+    def refresh_allowlist(self, user_id: str) -> None:
+        """Apply a changed private-network allowlist to this user's running proxies."""
+        for key, conn in self._connections.items():
+            if key.startswith(f"{user_id}\x1f") and conn.proxy is not None and self._allowlist_lookup:
+                conn.proxy.set_permanent(self._allowlist_lookup(user_id))
+
+    def _enforce_quota(self, user_id: str) -> None:
+        """Resource limits: open registration must not translate into unlimited Chrome processes."""
+        live = {k: c for k, c in self._connections.items() if self._is_connected(c)}
+        mine = [k for k in live if k.startswith(f"{user_id}\x1f")]
+        if len(mine) >= max(1, settings.max_chrome_per_user) or len(live) >= max(1, settings.max_chrome_instances):
+            raise BrowserSessionError(BrowserErrorCode.CONNECT_FAILED,
+                                      "Too many Chrome windows are open for Direct Act. Close one and try again.")
 
     async def _open(self, user_id: str, profile_id: str) -> _Connection:
         user_dir = self.managed_profile_dir(profile_id, user_id)
@@ -289,6 +315,8 @@ class PersistentBrowserSessionManager:
             os.chmod(user_dir, 0o700)   # POSIX: only this OS user may read the browser profile
         except OSError:
             pass
+        if self.transport == "pipe":
+            return await self._open_pipe(user_id, profile_id, user_dir)
         launched = False
         port = self.read_devtools_port(user_dir)
         if not (port and await self.endpoint_alive(port)):
@@ -304,14 +332,89 @@ class PersistentBrowserSessionManager:
                     stale.unlink()   # stale endpoint file from a Chrome that already exited
                 except OSError:
                     pass
+            # TCP mode (opt-in) keeps the old behaviour: Chrome outlives the backend, so it cannot depend
+            # on an in-process egress proxy. Network containment there is the agent-level URL policy only.
             self._launcher.launch(executable, user_dir)
             launched = True
             port = await self._wait_for_port(user_dir)
         browser = await self._connect_cdp(port)
         context = browser.contexts[0] if browser.contexts else await browser.new_context()
-        logger.info("Attached to Chrome for profile %s on 127.0.0.1:%s (%s)", profile_id, port,
+        logger.info("Attached to Chrome for profile %s over loopback CDP (%s)", profile_id,
                     "launched" if launched else "already running")
         return _Connection(profile_id, user_dir, port, browser, context, launched_by_us=launched)
+
+    async def _start_proxy(self, user_id: str):
+        if not self.use_egress_proxy:
+            return None
+        from app.services.browser.egress_proxy import EgressProxy
+        proxy = EgressProxy()
+        if self._allowlist_lookup:
+            try:
+                proxy.set_permanent(self._allowlist_lookup(user_id))
+            except Exception:
+                logger.exception("Could not load the private-network allowlist")
+        await proxy.start()
+        return proxy
+
+    def chrome_args(self, user_dir: Path, proxy) -> list[str]:
+        """Exactly the switches Direct Act runs its automation Chrome with (pipe transport).
+        Playwright's own automation defaults are not used: no --disable-extensions,
+        --disable-popup-blocking, --password-store=basic, --enable-automation …"""
+        args = [
+            f"--user-data-dir={user_dir}",
+            "--remote-debugging-pipe",                     # process-bound CDP: no TCP endpoint exists
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ]
+        if proxy is not None:
+            args += [f"--proxy-server={proxy.server_arg}", "--proxy-bypass-list=<-loopback>"]
+        if settings.browser_headless:
+            args.append("--headless=new")
+        args += [a for a in (settings.browser_extra_args or "").split() if a]
+        args.append("about:blank")
+        return args
+
+    async def _open_pipe(self, user_id: str, profile_id: str, user_dir: Path) -> _Connection:
+        if self.profile_locked(user_dir):
+            # Another Chrome (perhaps a pre-pipe TCP session) owns the dir — never kill it.
+            port = self.read_devtools_port(user_dir)
+            if port and await self.endpoint_alive(port):
+                logger.info("Profile dir is held by a running TCP-mode Chrome; attaching to it once")
+                browser = await self._connect_cdp(port)
+                context = browser.contexts[0] if browser.contexts else await browser.new_context()
+                return _Connection(profile_id, user_dir, port, browser, context, launched_by_us=False)
+            raise BrowserSessionError(BrowserErrorCode.PROFILE_IN_USE, str(user_dir))
+        executable = self._launcher.find_executable()
+        if not executable:
+            raise BrowserSessionError(BrowserErrorCode.CHROME_NOT_FOUND)
+        proxy = await self._start_proxy(user_id)
+        if self._playwright is None:
+            self._playwright = await self._pw_factory()
+        try:
+            context = await self._playwright.chromium.launch_persistent_context(
+                str(user_dir), executable_path=executable, ignore_default_args=True,
+                args=self.chrome_args(user_dir, proxy), headless=settings.browser_headless,
+                no_viewport=True, accept_downloads=True,
+                handle_sigint=False, handle_sigterm=False, handle_sighup=False,
+                timeout=float(settings.browser_launch_timeout_s) * 1000,
+            )
+        except Exception as exc:
+            if proxy is not None:
+                await proxy.stop()
+            raise BrowserSessionError(BrowserErrorCode.CONNECT_FAILED, str(exc).splitlines()[0][:200]) from exc
+        conn = _Connection(profile_id, user_dir, 0, None, context, launched_by_us=True, transport="pipe", proxy=proxy)
+        if proxy is not None:
+            from app.services.browser import egress_proxy
+            egress_proxy.register(context, proxy)
+
+        def _on_close(*_):
+            conn.closed = True
+            if proxy is not None:
+                asyncio.ensure_future(proxy.stop())
+        context.on("close", _on_close)
+        logger.info("Launched Chrome for profile %s over a private pipe (no debugging port)", profile_id)
+        return conn
 
     async def _wait_for_port(self, user_dir: Path) -> int:
         deadline = time.monotonic() + float(settings.browser_launch_timeout_s)
@@ -334,6 +437,8 @@ class PersistentBrowserSessionManager:
 
     @staticmethod
     def _is_connected(conn: _Connection) -> bool:
+        if conn.transport == "pipe":
+            return not conn.closed
         try:
             return bool(conn.browser.is_connected())
         except Exception:
@@ -436,8 +541,13 @@ class PersistentBrowserSessionManager:
             if pid == key:
                 self._session_pages.pop(sid, None)
         try:
-            cdp = await conn.browser.new_browser_cdp_session()
-            await cdp.send("Browser.close")
+            if conn.transport == "pipe":
+                await conn.context.close()          # explicit user request only
+            else:
+                cdp = await conn.browser.new_browser_cdp_session()
+                await cdp.send("Browser.close")
+            if conn.proxy is not None:
+                await conn.proxy.stop()
         except Exception as exc:
             logger.warning("Explicit Chrome close for %s failed: %s", chosen, exc)
             return False
@@ -445,4 +555,5 @@ class PersistentBrowserSessionManager:
         return True
 
 
-browser_sessions = PersistentBrowserSessionManager()
+browser_sessions = PersistentBrowserSessionManager(
+    allowlist_lookup=lambda uid: profile_authorizations.network_allowlist(uid))

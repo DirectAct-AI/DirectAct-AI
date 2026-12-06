@@ -18,12 +18,21 @@ L7 app/frontend → L8 supply chain → L9 monitoring.
 | P2 | SEC-13 payload caps | L7 | frame/message limits | websocket.py | none | test | revert | DONE ✔ |
 | P2 | SEC-16 revocation | L1 | token_version + /auth/logout | models.py, database.py, auth_utils.py, auth.py, frontend auth | additive ALTER TABLE (default 0) | 2 tests | column is ignored if code reverted | DONE ✔ |
 | P3 | SEC-12/14/15/20 | L1/L7/L9 | generic errors, 127.0.0.1, password ≥8, redacted action log | websocket.py, config.py, auth.py, orchestrator.py | none | tests / bandit | revert | DONE ✔ |
-| P3 | SEC-17/18 | L2/L3 | residual (documented) | — | — | — | — | ACCEPTED |
-| P3 | SEC-19 | L8 | serve built SPA from backend (recommended) | start.ps1 | — | — | — | NEXT |
+| P3 | SEC-17/18 | L2/L3 | superseded by SEC-23 / SEC-22 (milestone 2) | — | — | — | — | DONE ✔ (see below) |
+| P3 | SEC-19 | L8 | superseded by SEC-25 (milestone 2) | — | — | — | — | DONE ✔ (see below) |
 
-## Next (not yet implemented)
-1. Serve `frontend/dist` from FastAPI (single origin, headers applied) and make start.ps1 build once (SEC-19).
-2. Move the JWT to an HttpOnly SameSite=Strict cookie + CSRF header once the SPA is same-origin (SEC-16 residual).
-3. Optional: Playwright `context.route` guard that aborts any request to metadata/link-local addresses (network-level
-   backstop for SEC-18), measured for performance first.
-4. CI job running pip-audit, npm audit, bandit and the security test files on every push.
+## Milestone 2 — final hardening (implemented 2026-12-06)
+| Phase | Findings | Change | Files | Migration | Rollback | Status |
+|---|---|---|---|---|---|---|
+| A agent authorization | SEC-26, 27, 33, 34, 36, 37 | no approval cache, exact parameters, task-scope checks, host:port network scope, secret masking, memory trust + fencing | agent.py, memory_service.py, memory_context.py | none | revert | FIXED AND VERIFIED (SEC-27 partial) |
+| B network boundary | SEC-21, 22, 35, 38 | DNS-pinning egress proxy, CDP document loading, IP classification rewrite, allowlist API + UI | egress_proxy.py, network_policy.py, actions.py, chrome.py, chrome_profiles.py, NetworkAccessCard.jsx | none (allowlist starts empty) | `BROWSER_EGRESS_PROXY=false` | FIXED AND VERIFIED (pipe mode) |
+| C Chrome transport | SEC-23, 30 (Chrome), 32 | pipe transport by default, explicit arg list, quotas, no port/path in API | browser_session.py, config.py | none; `BROWSER_CDP_TRANSPORT=tcp` restores old mode | env switch | IMPLEMENTED BUT NOT FULLY VERIFIED (Windows) |
+| D sessions | SEC-24, 28, 29, 31, 39 | opaque cookie sessions, CSRF, backoff, password policy, WS revalidation, JWT removal | auth_utils.py, auth.py, password_policy.py, websocket.py, websocket_manager.py, models.py, api.js, auth.js, socket.js, SettingsPage.jsx, AuthPage.jsx, requirements.txt | new table `auth_sessions` (create_all); everyone signs in again once; old JWTs refused, legacy localStorage key deleted | revert commit (users sign in again) | FIXED AND VERIFIED |
+| E production serving | SEC-25, 30 (storage, conversations) | backend serves dist, start.ps1 build + `-Dev`, no source maps, quotas | spa.py, main.py, start.ps1, vite.config.js, README.md, sessions.py, actions.py | `npm run build` (start.ps1 does it) | `SERVE_FRONTEND=false` + `start.ps1 -Dev` | FIXED AND VERIFIED (start.ps1 NOT RUN) |
+| F tests + docs | all | adversarial, proxy, pipe, SPA, session tests; docs | tests/*, .directact/security/* | — | — | done |
+
+## Next (recommended, not implemented)
+1. Run `start.ps1` and the backend suite on the Windows PC (pipe transport, ACLs) — the only untested platform.
+2. Periodically run tests/test_adversarial_real.py with the real model planner instead of the scripted one.
+3. WebRTC fixture test for the proxied-UDP-only switch.
+4. CI job: pip-audit, npm audit, bandit and the security test files on every push.

@@ -27,7 +27,7 @@ class HeadlessLauncher(ChromeLauncher):
 def _manager(tmp_path, store):
     return PersistentBrowserSessionManager(
         authorizations=store, launcher=HeadlessLauncher(), data_dir=tmp_path / "data",
-        profile_lookup=lambda pid: PROFILE,
+        profile_lookup=lambda pid: PROFILE, transport="tcp", egress_proxy=False,
     )
 
 

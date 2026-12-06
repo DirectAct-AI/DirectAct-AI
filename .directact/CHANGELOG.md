@@ -48,3 +48,21 @@
 ## 2026-12-06 — Security audit & hardening
 - Findings SEC-01…SEC-20 in .directact/security/. Fixed: cross-account Chrome sharing (critical), LAN/metadata navigation & document redirects, markdown image exfiltration, reusable approvals, JWT in WS URL (+Origin check), rate limits, parser DoS & download caps, dependency CVEs (PyJWT, protobuf, npm), security headers/CSP, prompt fencing, payload caps, token revocation, password policy, redacted action log.
 - Verified: backend 157 passed (real Chrome), frontend 15 passed, e2e + responsive regression, pip-audit/npm audit 0, bandit clean.
+
+## 2026-12-06 — Final security hardening (SEC-21…SEC-39)
+- Chrome controlled over `--remote-debugging-pipe` by default (no TCP debugging port); explicit Chrome argument list;
+  Chrome quotas; CDP port/paths removed from the API.
+- DNS-pinning egress proxy for the automation Chrome: metadata/link-local/reserved never reachable; private addresses
+  need a task-scoped host:port grant or the saved allowlist (new Browser → Private network access card, API
+  `GET/PUT /api/v1/browser/network-allowlist`). Documents load inside Chrome via CDP (`loadNetworkResource`).
+- IP classification rewrite (special-purpose ranges BLOCK, IPv4-mapped/6to4/Teredo handled); host:port-scoped agent checks.
+- Agent: no approval caching, exact parameters in approval prompts, data-egress and download-intent checks, secret
+  values never echoed; memory trust metadata and fenced recall.
+- Auth: opaque server-side sessions in HttpOnly SameSite=Strict cookies, CSRF (HMAC + Origin + Fetch-Metadata),
+  idle/absolute expiry, sign out / sign out everywhere, WebSocket per-message revalidation and close on logout,
+  `?token=` refused, JWT/PyJWT removed, legacy localStorage token purged; passwords ≥15 chars + blocklist; progressive
+  login backoff; case-insensitive e-mail; registration limits and `ALLOW_REGISTRATION`; storage and conversation quotas.
+- Production serving: backend serves `frontend/dist` (cache rules, headers, no source maps); start.ps1 builds first,
+  `-Dev` for Vite; README updated.
+- Tests: real-Chrome suite 227 passed / 1 skipped; VM 193 passed / 35 skipped; frontend 15 passed; e2e 11/11;
+  pip-audit / npm audit / bandit clean. NOT RUN: Windows host, live AI model, HTTPS.

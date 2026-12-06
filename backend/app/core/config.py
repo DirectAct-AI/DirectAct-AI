@@ -55,7 +55,10 @@ class Settings(BaseSettings):
     # Empty → a random secret is generated once and kept in <browser_data_dir>/jwt_secret.key
     jwt_secret_key: str = Field(default="")
     jwt_algorithm: str = Field(default="HS256")
-    jwt_expire_minutes: int = Field(default=1440)  # 24 hours
+    jwt_expire_minutes: int = Field(default=1440)  # legacy setting (JWTs are no longer issued)
+    session_idle_minutes: int = Field(default=24 * 60)        # sign out after a day without activity
+    session_absolute_hours: int = Field(default=7 * 24)       # and after a week at the latest
+    allow_registration: bool = Field(default=True)
 
     # Audit
     audit_log_path: str = Field(default="./logs/audit.log")
@@ -79,6 +82,19 @@ class Settings(BaseSettings):
         description="Where DirectAct keeps its managed Chrome profiles and profile authorizations.",
     )
     browser_launch_timeout_s: float = Field(default=20.0)
+    # "pipe": Direct Act launches its own Chrome and drives it over --remote-debugging-pipe (no TCP
+    # debugging endpoint exists; Chrome closes when the backend stops). "tcp": loopback CDP port
+    # (Chrome survives backend restarts, but any local process could attach). Pipe is the secure default.
+    browser_cdp_transport: str = Field(default="pipe")
+    browser_egress_proxy: bool = Field(default=True)      # DNS-pinning egress proxy for the automation Chrome
+    browser_headless: bool = Field(default=False)
+    browser_extra_args: str = Field(default="")           # e.g. CI only; never used to weaken the sandbox in production
+    max_chrome_instances: int = Field(default=4)
+    serve_frontend: bool = Field(default=True)
+    frontend_dist_dir: str = Field(default="")   # empty → <repo>/frontend/dist
+    max_artifact_bytes_per_user: int = Field(default=2 * 1024 ** 3)
+    max_conversations_per_user: int = Field(default=500)
+    max_chrome_per_user: int = Field(default=2)
     browser_screenshot_quality: int = Field(default=55)
 
     model_config = {
