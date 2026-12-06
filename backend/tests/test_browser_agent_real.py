@@ -62,7 +62,7 @@ def site():
 async def page():
     from playwright.async_api import async_playwright
     pw = await async_playwright().start()
-    args = ["--no-sandbox"] if os.geteuid() == 0 else []
+    args = ["--no-sandbox"] if getattr(os, "geteuid", lambda: -1)() == 0 else []
     browser = await pw.chromium.launch(executable_path=EXE, headless=True, args=args)
     ctx = await browser.new_context()
     p = await ctx.new_page()

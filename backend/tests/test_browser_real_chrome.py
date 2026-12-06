@@ -19,13 +19,13 @@ class HeadlessLauncher(ChromeLauncher):
 
     def launch(self, executable, user_data_dir, extra_args=None):
         extra = ["--headless=new"]
-        if os.geteuid() == 0:
+        if getattr(os, "geteuid", lambda: -1)() == 0:
             extra.append("--no-sandbox")
         return super().launch(executable, user_data_dir, extra)
 
 
 def _manager(tmp_path, store):
-    return PersistentBrowserSessionManager(
+    return PersistentBrowserSessionManager(default_mode="managed",
         authorizations=store, launcher=HeadlessLauncher(), data_dir=tmp_path / "data",
         profile_lookup=lambda pid: PROFILE, transport="tcp", egress_proxy=False,
     )

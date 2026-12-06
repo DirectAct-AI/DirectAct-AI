@@ -69,7 +69,10 @@ export const browserApi = {
   status: () => http.get('/browser/status').then((r) => r.data),
   networkAllowlist: () => http.get('/browser/network-allowlist').then((r) => r.data.entries),
   setNetworkAllowlist: (entries) => http.put('/browser/network-allowlist', { entries }).then((r) => r.data.entries),
-  connect: () => http.post('/browser/connect', null, { timeout: 60000 }).then((r) => r.data),
+  // Up to ~90 s: in "existing" mode Chrome asks the person to Allow the connection first.
+  connect: () => http.post('/browser/connect', null, { timeout: 120000 }).then((r) => r.data),
+  mode: () => http.get('/browser/mode').then((r) => r.data),
+  setMode: (mode) => http.put('/browser/mode', { mode }).then((r) => r.data),
   close: () => http.post('/browser/close', { confirm: true }).then((r) => r.data),
 };
 

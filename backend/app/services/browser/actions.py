@@ -483,6 +483,11 @@ class BrowserActionExecutor:
             return ActionResult(detail=f"Read {len(txt)} characters", page=page, text=txt)
         if kind == "new_tab":
             new_page = await page.context.new_page()
+            try:   # in the user's own Chrome, remember which tabs belong to the agent
+                from app.services.browser_session import register_agent_page
+                register_agent_page(new_page)
+            except Exception:
+                pass
             if action.url:
                 guard_destination(action.url)
                 await new_page.goto(action.url, wait_until="domcontentloaded", timeout=30000)

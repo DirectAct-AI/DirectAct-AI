@@ -87,7 +87,7 @@ async def page():
     from playwright.async_api import async_playwright
     pw = await async_playwright().start()
     browser = await pw.chromium.launch(executable_path=EXE, headless=True,
-                                       args=["--no-sandbox"] if os.geteuid() == 0 else [])
+                                       args=["--no-sandbox"] if getattr(os, "geteuid", lambda: -1)() == 0 else [])
     p = await (await browser.new_context(accept_downloads=True)).new_page()
     yield p
     await browser.close()

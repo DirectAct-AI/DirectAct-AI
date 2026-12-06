@@ -31,6 +31,12 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _key_fingerprint(key: str) -> str:
+    """Identify an API key in logs without revealing any of its characters (one-way hash)."""
+    import hashlib
+    return "fp:" + hashlib.sha256((key or "").encode("utf-8")).hexdigest()[:8] if key else "fp:none"
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # System Prompt — defines the DirectAct-AI persona
 # ──────────────────────────────────────────────────────────────────────────────
@@ -67,7 +73,7 @@ class CircuitState(str, Enum):
 @dataclass
 class KeyCircuitBreaker:
     """Per-API-key circuit breaker. Trips on repeated failures or quota errors."""
-    key_hint: str                      # Last 8 chars of key for logging (never the full key)
+    key_hint: str                      # one-way fingerprint for logging (no part of the key itself)
     failure_threshold: int = 3         # Failures before tripping
     cooldown_seconds: int = 60         # Time in OPEN state before testing
     failure_count: int = 0
@@ -88,7 +94,7 @@ class KeyCircuitBreaker:
             self.state = CircuitState.OPEN
         elif self.failure_count >= self.failure_threshold:
             self.state = CircuitState.OPEN
-            logger.warning(f"Circuit breaker OPEN for key ...{self.key_hint}")
+            logger.warning(f"Circuit breaker OPEN for key {self.key_hint}")
 
     @property
     def is_available(self) -> bool:
@@ -193,7 +199,7 @@ class GeminiProvider(LLMProvider):
     def __init__(self, api_key: str):
         import google.generativeai as genai
         self._api_key = api_key
-        self._key_hint = api_key[-8:] if len(api_key) >= 8 else "***"
+        self._key_hint = _key_fingerprint(api_key)
         self._client = None
         self._model_name = None
 
@@ -211,7 +217,7 @@ class GeminiProvider(LLMProvider):
                 )
                 self._client = client
                 self._model_name = model_name
-                logger.info(f"GeminiProvider: initialized ({model_name}, key=...{self._key_hint})")
+                logger.info(f"GeminiProvider: initialized ({model_name}, key={self._key_hint})")
                 break
             except Exception as e:
                 logger.debug(f"GeminiProvider: model {model_name} unavailable: {e}")
@@ -254,7 +260,7 @@ class GeminiProvider(LLMProvider):
                 if text:
                     yield text
         except Exception as e:
-            logger.error(f"GeminiProvider stream error (key=...{self._key_hint}): {e}")
+            logger.error(f"GeminiProvider stream error (key={self._key_hint}): {e}")
             raise
 
     async def complete(self, prompt: str, max_tokens: int = 512, temperature: float = 0.2) -> str:
@@ -294,10 +300,10 @@ class OpenAIProvider(LLMProvider):
 
     def __init__(self, api_key: str):
         from openai import AsyncOpenAI
-        self._key_hint = api_key[-8:] if len(api_key) >= 8 else "***"
+        self._key_hint = _key_fingerprint(api_key)
         self._client = AsyncOpenAI(api_key=api_key)
         self._model = "gpt-4o-mini"
-        logger.info(f"OpenAIProvider: initialized (model={self._model}, key=...{self._key_hint})")
+        logger.info(f"OpenAIProvider: initialized (model={self._model}, key={self._key_hint})")
 
     @property
     def provider_name(self) -> str:
@@ -390,10 +396,10 @@ class KeyRotationManager:
         self._providers: List[tuple[LLMProvider, KeyCircuitBreaker]] = []
 
     def register(self, provider: LLMProvider, key: str):
-        hint = key[-8:] if len(key) >= 8 else "***"
+        hint = _key_fingerprint(key)
         cb = KeyCircuitBreaker(key_hint=hint)
         self._providers.append((provider, cb))
-        logger.info(f"KeyRotationManager: registered {provider.provider_name} key=...{hint}")
+        logger.info(f"KeyRotationManager: registered {provider.provider_name} key={hint}")
 
     def get_available(self) -> Optional[tuple[LLMProvider, KeyCircuitBreaker]]:
         """Return the first available provider+breaker pair."""
@@ -408,7 +414,7 @@ class KeyRotationManager:
     def mark_failure(self, cb: KeyCircuitBreaker, is_quota: bool = False):
         cb.record_failure(is_quota_error=is_quota)
         if cb.state.value == "open":
-            logger.warning(f"KeyRotationManager: key ...{cb.key_hint} tripped (quota={is_quota})")
+            logger.warning(f"KeyRotationManager: key {cb.key_hint} tripped (quota={is_quota})")
 
     @property
     def has_any_available(self) -> bool:

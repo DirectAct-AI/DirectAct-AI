@@ -6,7 +6,9 @@ export const useBrowser = create((set, get) => ({
   profiles: [],
   activeProfileId: null,
   userDataDir: '',
-  status: null,            // { connected, profile_id, tabs, ... }
+  status: null,            // { connected, profile_id, tabs, connection_mode, ... }
+  connectionMode: 'existing', // 'existing' = your own running Chrome; 'managed' = separate Direct Act profile
+  existingChrome: null,    // { debugging_enabled, open_profiles, last_used_profile, owner_is_other_account }
   loaded: false,
   error: null,
   busy: false,
@@ -14,7 +16,10 @@ export const useBrowser = create((set, get) => ({
   async refresh() {
     try {
       const [p, s] = await Promise.all([browserApi.profiles(), browserApi.status()]);
-      set({ profiles: p.profiles, activeProfileId: p.active_profile, userDataDir: p.chrome_user_data_dir, status: s, loaded: true, error: null });
+      set({
+        profiles: p.profiles, activeProfileId: p.active_profile, userDataDir: p.chrome_user_data_dir, status: s,
+        connectionMode: p.connection_mode || 'existing', existingChrome: p.existing_chrome || null, loaded: true, error: null,
+      });
     } catch (err) {
       set({ loaded: true, error: errorMessage(err, 'Could not read Chrome profiles.') });
     }

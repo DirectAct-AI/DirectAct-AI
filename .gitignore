@@ -8,11 +8,18 @@ dist/
 build/
 frontend/dist/
 
-# Environment files
+# Environment variables and secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.template
 backend/.env
+
+# Local secrets and credentials
+.secrets/
+secrets.local/
+*.pem
+*.key
 
 # Python / Virtual environments
 __pycache__/

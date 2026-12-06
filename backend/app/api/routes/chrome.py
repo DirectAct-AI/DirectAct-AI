@@ -7,7 +7,9 @@ Chrome profile + browser session routes (all JWT-protected).
   POST   /chrome/profiles/{profile_id}/activate  switch the active (already authorized) profile
   GET    /browser/status                        connection state of the active profile
   POST   /browser/connect                       start/attach Chrome for the active profile
-  POST   /browser/close                         quit Chrome — explicit user request only
+  POST   /browser/close                         quit Direct Act's Chrome (managed) / disconnect (existing)
+  GET    /browser/mode                          connection mode + readiness of the user's own Chrome
+  PUT    /browser/mode                          choose "existing" (your Chrome) or "managed" (separate profile)
 """
 import logging
 
@@ -16,7 +18,7 @@ from pydantic import BaseModel
 
 from app.core.auth_utils import get_current_user
 from app.models.models import User
-from app.services.browser_session import BrowserSessionError, browser_sessions
+from app.services.browser_session import BrowserSessionError, ConnectionMode, browser_sessions
 from app.services.chrome_profiles import (
     chrome_user_data_dir, discover_profiles, find_profile, profile_authorizations,
 )
@@ -38,6 +40,12 @@ class ChromeProfilesOut(BaseModel):
     profiles: list[ChromeProfileOut]
     active_profile: str | None
     chrome_user_data_dir: str
+    connection_mode: str = ConnectionMode.EXISTING.value
+    existing_chrome: dict = {}
+
+
+class BrowserModeIn(BaseModel):
+    mode: str
 
 
 class CloseBrowserIn(BaseModel):
@@ -58,6 +66,8 @@ def _profiles_payload(user_id: str) -> ChromeProfilesOut:
         ],
         active_profile=active,
         chrome_user_data_dir=str(chrome_user_data_dir()),
+        connection_mode=browser_sessions.mode_for(user_id).value,
+        existing_chrome=browser_sessions.existing_chrome_state(user_id),
     )
 
 
@@ -84,6 +94,8 @@ async def authorize_profile(profile_id: str, current_user: User = Depends(get_cu
 async def revoke_profile(profile_id: str, current_user: User = Depends(get_current_user)):
     if not profile_authorizations.revoke(str(current_user.id), profile_id):
         raise HTTPException(status_code=404, detail="Profile was not authorized")
+    if not profile_authorizations.authorized_ids(str(current_user.id)):
+        await browser_sessions.release_existing(str(current_user.id))
     return _profiles_payload(str(current_user.id))
 
 
@@ -99,6 +111,31 @@ async def activate_profile(profile_id: str, current_user: User = Depends(get_cur
 @router.get("/browser/status")
 async def browser_status(current_user: User = Depends(get_current_user)):
     return (await browser_sessions.status(str(current_user.id))).as_dict()
+
+
+@router.get("/browser/mode")
+async def get_browser_mode(current_user: User = Depends(get_current_user)):
+    uid = str(current_user.id)
+    return {"mode": browser_sessions.mode_for(uid).value, "existing_chrome": browser_sessions.existing_chrome_state(uid)}
+
+
+@router.put("/browser/mode")
+async def put_browser_mode(body: BrowserModeIn, current_user: User = Depends(get_current_user)):
+    """Explicit user choice. 'test_isolated' is refused outside automated tests."""
+    uid = str(current_user.id)
+    try:
+        mode = ConnectionMode.parse(body.mode)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="mode must be 'existing' or 'managed'")
+    if mode == ConnectionMode.TEST_ISOLATED:
+        raise HTTPException(status_code=403, detail="The isolated test browser is only for automated tests")
+    try:
+        browser_sessions.set_mode(uid, mode.value)
+    except BrowserSessionError as exc:
+        raise _browser_error(exc)
+    if mode != ConnectionMode.EXISTING:
+        await browser_sessions.release_existing(uid)
+    return {"mode": mode.value, "existing_chrome": browser_sessions.existing_chrome_state(uid)}
 
 
 @router.post("/browser/connect")

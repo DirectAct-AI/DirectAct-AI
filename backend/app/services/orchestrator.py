@@ -436,6 +436,8 @@ class ExecutionOrchestrator:
         profile_codes = {
             BrowserErrorCode.NO_PROFILE_SELECTED, BrowserErrorCode.PROFILE_NOT_AUTHORIZED,
             BrowserErrorCode.PROFILE_NOT_FOUND, BrowserErrorCode.PROFILE_IN_USE,
+            BrowserErrorCode.PROFILE_NOT_OPEN, BrowserErrorCode.PROFILE_CONFLICT,
+            BrowserErrorCode.EXISTING_DEBUGGING_DISABLED, BrowserErrorCode.CONSENT_NOT_GRANTED,
         }
         while True:
             try:

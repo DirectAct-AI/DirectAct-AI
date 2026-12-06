@@ -42,6 +42,15 @@ from app.services.task_lifecycle import TaskLifecycleManager, TaskState
 
 logger = logging.getLogger(__name__)
 
+
+def _visible_tabs(page) -> list:
+    """Tabs the agent may see. In the user's own Chrome: only tabs Direct Act opened."""
+    try:
+        from app.services.browser_session import tabs_for_page
+        return tabs_for_page(page)
+    except Exception:
+        return [p for p in page.context.pages if not p.is_closed()]
+
 Emitter = Callable[[str, dict], Awaitable[None]]
 
 _ERROR_KIND_TO_INTERVENTION = {
@@ -159,7 +168,7 @@ class BrowserAgent:
     async def _run(self, ctx: "_RunContext", task_id: str, instruction: str, page: Any,
                    start_url: Optional[str]) -> AgentResult:
         try:
-            ctx.tab_count = len([p for p in page.context.pages if not p.is_closed()])
+            ctx.tab_count = len(_visible_tabs(page))
         except Exception:
             ctx.tab_count = None
         if not getattr(self.llm, "is_configured", True):
@@ -382,7 +391,7 @@ class BrowserAgent:
         t0 = time.perf_counter()
         before = snap.fingerprint
         try:
-            tabs = [p for p in ctx.page.context.pages if not p.is_closed()] if action.action == "switch_tab" else None
+            tabs = _visible_tabs(ctx.page) if action.action == "switch_tab" else None
             rec = self.lifecycle.get(ctx.task_id)
             owner = (rec.user_id if rec else "anonymous", ctx.task_id)
             result = await self.executor.execute(action, ctx.page, tabs, owner=owner,
@@ -487,7 +496,7 @@ class BrowserAgent:
 
     def _planner_prompt(self, ctx: "_RunContext", snap: PageSnapshot) -> str:
         try:
-            tabs = [f"#{i}: {p.url}" for i, p in enumerate(ctx.page.context.pages) if not p.is_closed()]
+            tabs = [f"#{i}: {p.url}" for i, p in enumerate(_visible_tabs(ctx.page))]
         except Exception:
             tabs = []
         history = "\n".join(ctx.history[-14:]) or "(nothing yet)"
@@ -577,7 +586,7 @@ class BrowserAgent:
         """Detect side effects the action did not ask for: another site or a new tab
         after a click/press/type, i.e. not a deliberate navigation."""
         try:
-            ctx.tab_count = len([p for p in ctx.page.context.pages if not p.is_closed()])
+            ctx.tab_count = len(_visible_tabs(ctx.page))
         except Exception:
             ctx.tab_count = None
         if action.action not in ("click", "press", "type", "check", "select"):

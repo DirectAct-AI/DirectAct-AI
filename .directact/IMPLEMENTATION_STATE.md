@@ -37,8 +37,9 @@
   Deny cancels → no reply ⇒ timeout message → Browser tab shows live viewport; no page errors.
 
 ## Known limitations / follow-ups
-- Logins from the user's everyday Chrome profile cannot be reused (Chrome ≥136 policy); user signs in once in the
-  DirectAct-managed profile window.
+- (Superseded 2026-12-06, see CHROME_PROFILE_FIX_REPORT.md) Default browser mode is now "existing": Direct Act attaches
+  to the user's own running Chrome and its sign-ins via Chrome 144+'s consent-based remote debugging
+  (chrome://inspect/#remote-debugging + Allow dialog). The separate managed profile is an explicit opt-in.
 - Site permission prompts (camera/location/notifications) are Chrome UI, not DOM: not auto-detected; the agent asks the
   user if it gets stuck.
 - Router keyword heuristics still decide web vs query when no LLM key is configured.

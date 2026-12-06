@@ -82,6 +82,14 @@ class Settings(BaseSettings):
         description="Where DirectAct keeps its managed Chrome profiles and profile authorizations.",
     )
     browser_launch_timeout_s: float = Field(default=20.0)
+    # Browser connection mode (see app/services/browser_session.py):
+    #   "existing" — connect to the user's own running Chrome (real profile + sign-ins) through
+    #                Chrome's consent-based remote debugging (chrome://inspect/#remote-debugging).
+    #   "managed"  — Direct Act launches Chrome with its own separate profile folder (explicit opt-in).
+    # Users can switch per account in the Browser page. Nothing ever falls back silently.
+    browser_default_mode: str = Field(default="existing")
+    browser_existing_connect_timeout_s: float = Field(default=90.0)   # time to click Allow in Chrome's dialog
+    browser_allow_test_isolated: bool = Field(default=False)          # throw-away test profile: tests only
     # "pipe": Direct Act launches its own Chrome and drives it over --remote-debugging-pipe (no TCP
     # debugging endpoint exists; Chrome closes when the backend stops). "tcp": loopback CDP port
     # (Chrome survives backend restarts, but any local process could attach). Pipe is the secure default.

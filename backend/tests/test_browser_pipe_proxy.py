@@ -68,11 +68,11 @@ def servers():
 @pytest.fixture
 async def mgr(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "browser_headless", True)
-    if os.geteuid() == 0:   # CI container runs as root; the real app never disables the sandbox
+    if getattr(os, "geteuid", lambda: -1)() == 0:   # CI container runs as root; the real app never disables the sandbox
         monkeypatch.setattr(settings, "browser_extra_args", "--no-sandbox")
     store = ProfileAuthorizationStore(tmp_path / "auth.json")
     store.authorize("u1", PROFILE)
-    m = PersistentBrowserSessionManager(authorizations=store, launcher=ChromeLauncher(), data_dir=tmp_path / "data",
+    m = PersistentBrowserSessionManager(authorizations=store, launcher=ChromeLauncher(), data_dir=tmp_path / "data", default_mode="managed",
                                         profile_lookup=lambda pid: PROFILE, transport="pipe", egress_proxy=True)
     yield m
     for key, conn in list(m._connections.items()):    # test teardown only

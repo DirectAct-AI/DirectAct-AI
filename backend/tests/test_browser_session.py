@@ -104,7 +104,7 @@ def env(tmp_path, monkeypatch):
     async def factory():
         return pw
 
-    mgr = PersistentBrowserSessionManager(
+    mgr = PersistentBrowserSessionManager(default_mode="managed",
         authorizations=store, launcher=launcher, playwright_factory=factory,
         data_dir=tmp_path / "data", profile_lookup=lambda pid: PROFILE if pid == "Profile 2" else None,
         transport="tcp", egress_proxy=False,  # unit tests of the TCP attach path (pipe mode: test_browser_pipe_proxy.py)

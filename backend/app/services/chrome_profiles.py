@@ -106,6 +106,17 @@ def discover_profiles(user_data_dir: Optional[Path] = None) -> list[ChromeProfil
     return sorted(profiles, key=_order)
 
 
+def running_profiles(user_data_dir: Optional[Path] = None) -> dict:
+    """Non-sensitive metadata about which profiles Chrome reports as open / last used.
+
+    Read from ``Local State`` only (``profile.last_active_profiles`` / ``profile.last_used``).
+    """
+    root = Path(user_data_dir) if user_data_dir else chrome_user_data_dir()
+    prof = (_read_json(root / "Local State").get("profile") or {})
+    active = [p for p in (prof.get("last_active_profiles") or []) if isinstance(p, str)]
+    return {"last_active_profiles": active, "last_used": str(prof.get("last_used") or "")}
+
+
 def find_profile(profile_id: str, user_data_dir: Optional[Path] = None) -> Optional[ChromeProfileInfo]:
     return next((p for p in discover_profiles(user_data_dir) if p.profile_id == profile_id), None)
 
@@ -193,6 +204,47 @@ class ProfileAuthorizationStore:
     def users_authorizing(self, profile_id: str) -> list[str]:
         """Direct Act users that have authorized this Chrome profile."""
         return [uid for uid, u in self._load()["users"].items() if profile_id in (u or {}).get("authorized", {})]
+
+    # ── connection mode (explicit, per Direct Act user) ──────────────────────
+    def connection_mode(self, user_id: str) -> Optional[str]:
+        """The browser connection mode this user explicitly chose (None → app default)."""
+        mode = (self._load()["users"].get(user_id) or {}).get("connection_mode")
+        return str(mode) if mode else None
+
+    def set_connection_mode(self, user_id: str, mode: str) -> None:
+        with self._lock:
+            data = self._load()
+            user = data["users"].setdefault(user_id, {"authorized": {}, "active": None})
+            user["connection_mode"] = mode
+            self._save(data)
+
+    # ── ownership of the user's real, already-running Chrome ────────────────
+    # The everyday Chrome belongs to the OS user. Only ONE Direct Act account may drive it at a
+    # time; a second account gets a conflict instead of silently sharing signed-in sessions.
+    def existing_chrome_owner(self) -> Optional[str]:
+        owner = self._load().get("existing_chrome_owner") or {}
+        return str(owner.get("user_id")) if isinstance(owner, dict) and owner.get("user_id") else None
+
+    def claim_existing_chrome(self, user_id: str) -> bool:
+        """Claim the real Chrome for ``user_id``. False when another account already owns it."""
+        with self._lock:
+            data = self._load()
+            owner = data.get("existing_chrome_owner") or {}
+            if isinstance(owner, dict) and owner.get("user_id") and owner["user_id"] != user_id:
+                return False
+            data["existing_chrome_owner"] = {"user_id": user_id, "claimed_at": datetime.utcnow().isoformat()}
+            self._save(data)
+            return True
+
+    def release_existing_chrome(self, user_id: str) -> bool:
+        with self._lock:
+            data = self._load()
+            owner = data.get("existing_chrome_owner") or {}
+            if not isinstance(owner, dict) or owner.get("user_id") != user_id:
+                return False
+            data.pop("existing_chrome_owner", None)
+            self._save(data)
+            return True
 
     def authorized_ids(self, user_id: str) -> list[str]:
         return list((self._load()["users"].get(user_id) or {}).get("authorized", {}))
