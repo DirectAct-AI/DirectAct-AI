@@ -8,13 +8,7 @@
     <meta name="theme-color" content="#F7F5F0" media="(prefers-color-scheme: light)" />
     <meta name="description" content="Direct Act — tell it what you need done on the web. It works in your own Chrome, shows every step, and asks before anything that matters." />
     <title>Direct Act — Say it. Watch it happen.</title>
-    <script>
-      try {
-        var t = localStorage.getItem('directact_theme') || 'system';
-        var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      } catch (e) {}
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

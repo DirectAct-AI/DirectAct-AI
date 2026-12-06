@@ -178,6 +178,10 @@ class ProfileAuthorizationStore:
     def is_authorized(self, user_id: str, profile_id: str) -> bool:
         return profile_id in (self._load()["users"].get(user_id) or {}).get("authorized", {})
 
+    def users_authorizing(self, profile_id: str) -> list[str]:
+        """Direct Act users that have authorized this Chrome profile."""
+        return [uid for uid, u in self._load()["users"].items() if profile_id in (u or {}).get("authorized", {})]
+
     def authorized_ids(self, user_id: str) -> list[str]:
         return list((self._load()["users"].get(user_id) or {}).get("authorized", {}))
 

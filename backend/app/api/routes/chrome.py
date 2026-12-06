@@ -52,7 +52,7 @@ def _profiles_payload(user_id: str) -> ChromeProfilesOut:
             ChromeProfileOut(
                 profile_id=p.profile_id, display_name=p.display_name, email=p.email,
                 authorized=p.profile_id in authorized, active=p.profile_id == active,
-                managed_profile_dir=str(browser_sessions.managed_profile_dir(p.profile_id)),
+                managed_profile_dir=str(browser_sessions.managed_profile_dir(p.profile_id, user_id)),
             )
             for p in discover_profiles()
         ],

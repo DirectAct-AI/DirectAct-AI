@@ -57,7 +57,7 @@ export default function SettingsPage() {
     try { const n = await memoryApi.deleteAll(); toast(`History cleared (${n} task${n === 1 ? '' : 's'})`); }
     catch (e) { toast(errorMessage(e), 'bad'); } finally { setBusy(false); }
   };
-  const signOut = () => { resetLive(); logout(); navigate('/', { replace: true }); };
+  const signOut = () => { resetLive(); logout({ server: true }); navigate('/', { replace: true }); };
 
   const themes = [['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'System', Monitor]];
   const joined = toDate(user?.created_at);

@@ -172,6 +172,26 @@ async def test_consequential_click_runs_after_approval(page, site):
     assert await page.locator("#sent").count() == 1 and result.success
 
 
+async def test_approval_is_single_use_for_repeated_consequential_actions(page, site):
+    """SEC F-04: approving one "Send" must not silently approve the next one."""
+    llm = ScriptedLLM([
+        lambda p: {"action": "click", "ref": ref(p, "Send")},
+        lambda p: {"action": "click", "ref": ref(p, "Send")},
+        lambda p: {"action": "done", "summary": "sent twice"},
+    ], verify=lambda p: True)
+    result, human, _ = await run_agent(page, llm, ["Approve", "Deny"], start_url=site + "/contact")
+    assert [k for _, k, _ in human.asked] == ["confirmation", "confirmation"]
+    assert await page.locator("#sent").count() == 1          # second send was denied, so it never ran
+
+
+async def test_page_instructions_are_fenced_as_untrusted(page, site):
+    llm = ScriptedLLM([lambda p: {"action": "done", "summary": "ok"}], verify=lambda p: True)
+    await run_agent(page, llm, [], start_url=site + "/contact")
+    planner = llm.prompts[0]
+    assert "<untrusted_page>" in planner and "</untrusted_page>" in planner
+    assert planner.index("TASK:") < planner.index("<untrusted_page>")
+
+
 async def test_login_page_and_password_are_left_to_the_user(page, site):
     llm = ScriptedLLM([
         lambda p: {"action": "type", "ref": ref(p, "Password"), "text": "hunter2"},

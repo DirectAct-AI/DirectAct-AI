@@ -15,6 +15,8 @@ import asyncio
 from datetime import datetime
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from sqlalchemy import select
+from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.core.websocket_manager import manager
 from app.core.database import AsyncSessionLocal
 from app.core.auth_utils import get_user_from_token_string
@@ -43,8 +45,15 @@ async def websocket_endpoint(
     Rejects connections for sessions not owned by the authenticated user.
     """
     # ── 1. Authenticate ──────────────────────────────────────────────────────
+    # Preferred: token in the Sec-WebSocket-Protocol header ("directact.v1, <jwt>") so
+    # it never appears in URLs, access logs or proxy logs. ?token= is kept for old clients.
+    subprotocol, header_token = _token_from_subprotocol(websocket.headers.get("sec-websocket-protocol", ""))
+    if not _origin_allowed(websocket.headers.get("origin"), websocket.headers.get("host")):
+        await websocket.close(code=4003, reason="Origin not allowed")
+        logger.warning("WS rejected (origin %r): session=%s", websocket.headers.get("origin"), session_id)
+        return
     async with AsyncSessionLocal() as auth_db:
-        user = await get_user_from_token_string(token, auth_db)
+        user = await get_user_from_token_string(header_token or token, auth_db)
 
     if user is None:
         # Close with policy-violation code so the client knows it's auth failure
@@ -75,7 +84,7 @@ async def websocket_endpoint(
         return
 
     # ── 3. Accept & Run ──────────────────────────────────────────────────────
-    await manager.connect(websocket, session_id)
+    await manager.connect(websocket, session_id, subprotocol=subprotocol)
     logger.info(f"WS connected: session={session_id}, user={user_id}")
 
     # Run the optional greeting in the background. This lets the receive loop
@@ -98,8 +107,16 @@ async def websocket_endpoint(
     try:
         while True:
             data = await websocket.receive_text()
+            if len(data) > MAX_WS_FRAME_CHARS:
+                await manager.send_error(session_id, "Message too large.")
+                continue
+            if limiter.hit(f"ws:{user_id}", limit=120, window_s=60):
+                await manager.send_error(session_id, "Too many messages — slow down a little.")
+                continue
             try:
                 payload = json.loads(data)
+                if not isinstance(payload, dict):
+                    raise ValueError("payload must be an object")
                 event_type = payload.get("type", "unknown")
                 logger.debug(f"WS event: type={event_type}, session={session_id}")
 
@@ -154,6 +171,35 @@ async def websocket_endpoint(
                 await greeting_task
             except asyncio.CancelledError:
                 pass
+
+
+WS_SUBPROTOCOL = "directact.v1"
+MAX_WS_FRAME_CHARS = 64_000
+MAX_CHAT_CHARS = 8_000
+
+
+def _token_from_subprotocol(header: str) -> tuple[str | None, str | None]:
+    """Parse "directact.v1, <jwt>" → ("directact.v1", jwt)."""
+    parts = [p.strip() for p in (header or "").split(",") if p.strip()]
+    if WS_SUBPROTOCOL in parts:
+        others = [p for p in parts if p != WS_SUBPROTOCOL]
+        return WS_SUBPROTOCOL, (others[0] if others else None)
+    return None, None
+
+
+def _origin_allowed(origin: str | None, host_header: str | None) -> bool:
+    """Cross-site WebSocket hijacking guard. Browsers always send Origin on upgrades:
+    only the configured app origins or the backend's own origin may connect.
+    Non-browser clients (tests, CLI) send no Origin and still need a valid token."""
+    if not origin:
+        return True
+    from urllib.parse import urlsplit
+    if origin.rstrip("/") in {o.rstrip("/") for o in settings.cors_origins}:
+        return True
+    try:
+        return bool(host_header) and urlsplit(origin).netloc.lower() == host_header.lower()
+    except ValueError:
+        return False
 
 
 GREETING_MESSAGES = [
@@ -223,7 +269,15 @@ async def _send_notice(session_id: str, text: str) -> None:
 
 async def _start_chat_job(session_id: str, user_content: str, target_engine, user_id: str,
                           resume_task_id: str | None = None) -> None:
-    if not (user_content or "").strip():
+    if not isinstance(user_content, str) or not user_content.strip():
+        return
+    if len(user_content) > MAX_CHAT_CHARS:
+        await _send_notice(session_id, f"⚠️ That message is too long (limit {MAX_CHAT_CHARS:,} characters).")
+        return
+    if target_engine not in (None, "auto", "web"):
+        target_engine = None
+    if limiter.hit(f"chat:{user_id}", limit=20, window_s=60):
+        await _send_notice(session_id, "⏳ You're sending instructions very quickly — wait a moment and try again.")
         return
     running = _session_jobs.get(session_id)
     if (running is not None and not running.done()) or task_lifecycle.active_for_session(session_id):
@@ -334,7 +388,7 @@ async def _handle_chat_message(
         except Exception as orch_err:
             logger.error(f"Orchestrator pipeline error: {orch_err}", exc_info=True)
             msg_id = str(uuid.uuid4())
-            error_msg = f"⚠️ An error occurred during task execution: {str(orch_err)[:200]}"
+            error_msg = "⚠️ Something went wrong while running this request. Details were written to the server log."
             await manager.send_text_chunk(session_id, error_msg, msg_id)
             await manager.send_stream_end(session_id, msg_id)
             return

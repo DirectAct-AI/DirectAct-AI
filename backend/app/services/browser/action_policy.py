@@ -22,9 +22,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from app.services.browser.inspector import PageElement, PageSnapshot
+from app.services.browser.network_policy import NetLevel, classify_url
 
 
 class PolicyLevel(str, Enum):
@@ -81,9 +82,20 @@ def _consequential_category(text: str) -> Optional[str]:
     return None
 
 
-def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str] = None) -> PolicyDecision:
-    """``focus_ref``: element last typed into (Enter submits it)."""
+def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str] = None,
+                    intended_hosts: Iterable[str] = ()) -> PolicyDecision:
+    """``focus_ref``: element last typed into (Enter submits it).
+    ``intended_hosts``: hosts the user named in their own instruction (internal-network allowlist)."""
     kind = getattr(action, "action", "")
+    if kind in ("navigate", "new_tab", "read_document"):
+        url = getattr(action, "url", "") or ""
+        if url:
+            net = classify_url(url, intended_hosts)
+            if net.level == NetLevel.BLOCK:
+                return PolicyDecision(PolicyLevel.DENY, f"{net.reason}; such addresses are never opened", "network")
+            if net.level == NetLevel.CONFIRM:
+                return PolicyDecision(PolicyLevel.CONFIRM, f"{net.reason} — opening it needs your approval",
+                                      "internal-network")
     if kind in ("read", "scroll", "wait", "switch_tab", "go_back", "ask_user", "done", "fail"):
         return PolicyDecision(PolicyLevel.ALLOW, "read-only or control action")
 

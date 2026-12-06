@@ -42,7 +42,8 @@ export default function AuthPage({ mode }) {
     const errs = {};
     if (signup && form.name.trim().length < 2) errs.name = 'Please enter your name.';
     if (!/^\S+@\S+\.\S+$/.test(form.email)) errs.email = 'Enter a valid email address.';
-    if (form.password.length < 6) errs.password = 'Use at least 6 characters.';
+    if (signup && form.password.length < 8) errs.password = 'Use at least 8 characters.';
+    if (!signup && !form.password) errs.password = 'Enter your password.';
     if (signup && form.confirm !== form.password) errs.confirm = 'Passwords do not match.';
     setLocal(errs);
     if (Object.keys(errs).length) return;
@@ -85,7 +86,7 @@ export default function AuthPage({ mode }) {
             <div className="relative">
               <Field id={signup ? 'signup-password' : 'login-password'} label="Password" type={show ? 'text' : 'password'}
                 autoComplete={signup ? 'new-password' : 'current-password'} value={form.password} onChange={set('password')}
-                error={local.password} hint={signup ? 'At least 6 characters.' : undefined} />
+                error={local.password} hint={signup ? 'At least 8 characters.' : undefined} />
               <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'}
                 className="absolute right-1 top-[30px] grid size-10 place-items-center rounded-ctl text-muted hover:text-text">
                 {show ? <EyeOff size={18} /> : <Eye size={18} />}

@@ -10,10 +10,17 @@ import { getToken } from './api.js';
 const BASE_RECONNECT_MS = 2000;
 const MAX_RECONNECT_MS = 30000;
 
+const WS_SUBPROTOCOL = 'directact.v1';
+
 function wsUrl(sessionId) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${proto}://${location.host}/ws/${encodeURIComponent(sessionId)}`;
+}
+
+/** The JWT travels in Sec-WebSocket-Protocol, never in the URL (URLs end up in logs). */
+function wsProtocols() {
   const token = getToken();
-  return `${proto}://${location.host}/ws/${sessionId}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  return token ? [WS_SUBPROTOCOL, token] : [WS_SUBPROTOCOL];
 }
 
 export function handleEvent(evt, sid, store = useApp.getState()) {
@@ -101,7 +108,7 @@ class SessionSocket {
     if (!sid) return;
     const store = useApp.getState();
     store.setWsStatus('connecting');
-    const ws = new WebSocket(wsUrl(sid));
+    const ws = new WebSocket(wsUrl(sid), wsProtocols());
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return;

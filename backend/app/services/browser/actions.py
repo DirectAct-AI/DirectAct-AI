@@ -195,6 +195,17 @@ class ActionResult(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
 
+def guard_destination(url: str, intended_hosts=()) -> None:
+    """Executor-level URL guard (defense in depth; the policy layer decides approvals)."""
+    from app.services.browser.network_policy import NetLevel, classify_url
+    verdict = security_guard.scan_url(url)
+    if not verdict.allowed:
+        raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, verdict.reason)
+    net = classify_url(url, intended_hosts)
+    if net.level == NetLevel.BLOCK:
+        raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, net.reason)
+
+
 class BrowserActionExecutor:
     """Executes typed actions on a Playwright page. Never closes pages or the browser."""
 
@@ -209,7 +220,7 @@ class BrowserActionExecutor:
         user, task = (owner or ("anonymous", "task"))
         safe = lambda s: re.sub(r"[^A-Za-z0-9_-]", "_", str(s))[:64] or "x"  # noqa: E731
         path = os.path.join(root, safe(user), safe(task))
-        os.makedirs(path, exist_ok=True)
+        os.makedirs(path, mode=0o700, exist_ok=True)
         return path
 
     def _locator(self, page: Any, ref: str):
@@ -222,10 +233,10 @@ class BrowserActionExecutor:
         return loc
 
     async def execute(self, action: Any, page: Any, tabs: Optional[list[Any]] = None,
-                      owner: Optional[tuple] = None) -> ActionResult:
+                      owner: Optional[tuple] = None, intended_hosts=()) -> ActionResult:
         try:
             if action.action == "read_document":
-                return await self._read_document(action, page)
+                return await self._read_document(action, page, frozenset(intended_hosts))
             if action.action == "download":
                 return await self._download(action, page, owner)
             return await self._execute(action, page, tabs or [])
@@ -246,17 +257,30 @@ class BrowserActionExecutor:
                 kind = ActionErrorKind.BROWSER_ERROR
             raise ActionError(kind, msg) from exc
 
-    async def _read_document(self, action: Any, page: Any) -> ActionResult:
-        from app.services.browser.documents import DocumentError, MAX_DOCUMENT_BYTES, extract_document
+    async def _read_document(self, action: Any, page: Any, intended_hosts=frozenset()) -> ActionResult:
+        from app.services.browser.documents import DocumentError, MAX_DOCUMENT_BYTES, extract_document_async
         url = (action.url or page.url or "").strip()
         if not re.match(r"^https?://", url, re.I):
             raise ActionError(ActionErrorKind.INVALID_TARGET, f"Cannot read a document from '{url[:80]}'")
-        verdict = security_guard.scan_url(url)
-        if not verdict.allowed:
-            raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, verdict.reason)
+        guard_destination(url, intended_hosts)
         # Fetched through the browser context: the user's own authorized session is
-        # used by Chrome; DirectAct never reads or stores cookies.
-        resp = await page.context.request.get(url, timeout=30000, max_redirects=5)
+        # used by Chrome; DirectAct never reads or stores cookies. Redirects are followed
+        # manually so every hop passes the network policy (no redirect into the LAN).
+        from urllib.parse import urljoin
+        from app.services.browser.network_policy import NetLevel, classify_url_resolved
+        resp = None
+        for _hop in range(6):
+            net = await classify_url_resolved(url, intended_hosts)
+            if net.level != NetLevel.ALLOW:
+                raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                                  f"Not fetching {net.host or url}: {net.reason}. Ask the user to open it themselves.")
+            resp = await page.context.request.get(url, timeout=30000, max_redirects=0)
+            if resp.status in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                url = urljoin(url, resp.headers["location"])
+                continue
+            break
+        else:
+            raise ActionError(ActionErrorKind.NAVIGATION_FAILED, "Too many redirects")
         if resp.status >= 400:
             raise ActionError(ActionErrorKind.NAVIGATION_FAILED, f"{url} answered HTTP {resp.status}")
         length = int(resp.headers.get("content-length") or 0)
@@ -264,7 +288,7 @@ class BrowserActionExecutor:
             raise ActionError(ActionErrorKind.INVALID_TARGET, "Document is too large to read (over 25 MB)")
         body = await resp.body()
         try:
-            doc = extract_document(body, resp.headers.get("content-type"), url.split("?")[0])
+            doc = await extract_document_async(body, resp.headers.get("content-type"), url.split("?")[0])
         except DocumentError as exc:
             raise ActionError(ActionErrorKind.INVALID_TARGET, str(exc)) from exc
         text = doc.passages(action.query, action.pages)
@@ -279,7 +303,7 @@ class BrowserActionExecutor:
         import hashlib
         import os
         from app.services.browser.documents import (
-            DocumentError, extract_document, is_dangerous_filename, safe_filename,
+            DocumentError, extract_document_async, is_dangerous_filename, safe_filename,
         )
         loc = await self._require(page, action.ref)
         await loc.scroll_into_view_if_needed(timeout=self.timeout_ms)
@@ -299,6 +323,17 @@ class BrowserActionExecutor:
             target = f"{base} ({n}){ext}"
             n += 1
         await download.save_as(target)
+        from app.services.browser.documents import MAX_DOWNLOAD_BYTES
+        size = os.path.getsize(target)
+        if size > MAX_DOWNLOAD_BYTES:
+            os.remove(target)
+            raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY,
+                              f"Refused to keep '{name}': {size // (1024 * 1024)} MB is over the "
+                              f"{MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB download limit")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
         with open(target, "rb") as fh:
             data = fh.read()
         art = {"kind": "download", "filename": os.path.basename(target), "source_url": download.url,
@@ -306,7 +341,7 @@ class BrowserActionExecutor:
                "mime": None, "page_count": None, "content": None, "title": ""}
         text = None
         try:
-            doc = extract_document(data, None, name)
+            doc = await extract_document_async(data, None, name)
             art.update(mime=doc.kind, page_count=doc.page_count, title=doc.title, content=doc.tagged_text())
             text = doc.passages(None, None, max_chars=3000)
         except DocumentError:
@@ -318,9 +353,7 @@ class BrowserActionExecutor:
         t = self.timeout_ms
         kind = action.action
         if kind == "navigate":
-            verdict = security_guard.scan_url(action.url)
-            if not verdict.allowed:
-                raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, verdict.reason)
+            guard_destination(action.url)
             resp = await page.goto(action.url, wait_until="domcontentloaded", timeout=30000)
             status = resp.status if resp is not None else 0
             if status >= 400:
@@ -367,9 +400,7 @@ class BrowserActionExecutor:
         if kind == "new_tab":
             new_page = await page.context.new_page()
             if action.url:
-                verdict = security_guard.scan_url(action.url)
-                if not verdict.allowed:
-                    raise ActionError(ActionErrorKind.BLOCKED_BY_POLICY, verdict.reason)
+                guard_destination(action.url)
                 await new_page.goto(action.url, wait_until="domcontentloaded", timeout=30000)
             return ActionResult(detail="Opened a new tab", page=new_page)
         if kind == "switch_tab":

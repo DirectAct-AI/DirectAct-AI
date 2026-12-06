@@ -50,7 +50,9 @@ export const useAuth = create((set, get) => ({
     }
   },
 
-  logout() {
+  logout({ server = false } = {}) {
+    const token = getToken();
+    if (server && token) authApi.logout(token).catch(() => {});   // revoke issued tokens
     setToken(null);
     set({ user: null, token: null, status: 'anonymous', error: null });
   },

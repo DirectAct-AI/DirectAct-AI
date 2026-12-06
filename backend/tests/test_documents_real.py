@@ -37,6 +37,10 @@ class Handler(BaseHTTPRequestHandler):
                                   b"<a href='/dl/setup.exe' download>Download installer</a>"), "text/html", {}
         elif self.path == "/contract.pdf":
             body, ctype, extra = PDF, "application/pdf", {}
+        elif self.path == "/redir-internal":
+            self.send_response(302)
+            self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
+            self.end_headers(); return
         elif self.path.startswith("/dl/"):
             name = self.path[4:]
             body = PDF if name.endswith(".pdf") else b"MZ fake exe"
@@ -137,3 +141,13 @@ async def test_download_keeps_artifact_and_refuses_executables(page, site):
     # deleting the task deletes the stored file too (artifact root is outside settings dir here → kept safe)
     assert await memory_service.delete_task("u", task_id)
     assert await memory_service.get_task("u", task_id) is None
+
+
+async def test_document_fetch_never_follows_redirects_into_metadata(page, site):
+    """SEC F-02: read_document follows redirects hop by hop through the network policy."""
+    llm = ScriptedLLM([
+        lambda p: {"action": "read_document", "url": f"{site}/redir-internal"},
+        lambda p: {"action": "done", "summary": "could not read"},
+    ], verify=lambda p: True)
+    result, _ = await _run(page, llm, "read the report", f"{site}/", "u", answers=["Continue"])
+    assert any("169.254.169.254" in h and "FAILED" in h for h in result.history)

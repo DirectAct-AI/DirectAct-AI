@@ -122,6 +122,13 @@ DirectAct remembers the browser tasks **you ask it to do** — nothing else you 
 - Passwords, payment-card fields and one-time codes are never typed by the agent; you enter them yourself.
 - CAPTCHAs and security warnings are never bypassed; page text is treated as data, not instructions.
 
+
+Security hardening (2026-12): each Direct Act account gets its own Chrome data folder; the agent never opens cloud
+metadata/link-local addresses and asks before opening private-network addresses you did not name; approvals are
+single-use; JWTs are sent in the WebSocket subprotocol (not the URL) and can be revoked by signing out; login and
+messaging are rate-limited; strict CSP and security headers. Findings, threat model, tests and residual risks:
+`.directact/security/`. After updating, run `pip install -r backend/requirements.txt` (PyJWT replaces python-jose).
+
 ## Tests
 
 ```powershell

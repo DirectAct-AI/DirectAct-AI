@@ -44,3 +44,7 @@
   chevron-cursor mark), new shell, workspace, HITL card, live trace, history, documents, browser, settings.
 - Backend: GET /memory/artifacts and /memory/artifacts/{id}; greeting/system prompt renamed to Direct Act.
 - start.ps1 reinstalls frontend deps when package.json changes. Tests: see FRONTEND_TRANSFORMATION_STATE.md.
+
+## 2026-12-06 — Security audit & hardening
+- Findings SEC-01…SEC-20 in .directact/security/. Fixed: cross-account Chrome sharing (critical), LAN/metadata navigation & document redirects, markdown image exfiltration, reusable approvals, JWT in WS URL (+Origin check), rate limits, parser DoS & download caps, dependency CVEs (PyJWT, protobuf, npm), security headers/CSP, prompt fencing, payload caps, token revocation, password policy, redacted action log.
+- Verified: backend 157 passed (real Chrome), frontend 15 passed, e2e + responsive regression, pip-audit/npm audit 0, bandit clean.

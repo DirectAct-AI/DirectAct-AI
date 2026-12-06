@@ -23,6 +23,7 @@ Lifecycle rules:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import platform
@@ -188,8 +189,44 @@ class PersistentBrowserSessionManager:
         self._locks: dict[str, asyncio.Lock] = {}
 
     # ── paths / probes ───────────────────────────────────────────────────────
-    def managed_profile_dir(self, profile_id: str) -> Path:
-        return self._data_dir / "chrome-profiles" / profile_slug(profile_id)
+    @staticmethod
+    def _user_slug(user_id: str) -> str:
+        return "u-" + hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def _key(user_id: str, profile_id: str) -> str:
+        """Connections are per (Direct Act user, Chrome profile): accounts never share a browser."""
+        return f"{user_id}\x1f{profile_id}"
+
+    def managed_profile_dir(self, profile_id: str, user_id: Optional[str] = None) -> Path:
+        """Chrome user-data dir DirectAct uses for this user's copy of a profile.
+
+        Each Direct Act account gets its own directory, so one account can never
+        drive (or read the signed-in sessions of) another account's browser.
+        ``user_id=None`` returns the pre-isolation legacy location.
+        """
+        if user_id is None:
+            return self._data_dir / "chrome-profiles" / profile_slug(profile_id)
+        return self._data_dir / "chrome-profiles-v2" / self._user_slug(user_id) / profile_slug(profile_id)
+
+    def _adopt_legacy_dir(self, user_id: str, profile_id: str, target: Path) -> None:
+        """Move a pre-isolation profile dir to its owner, but only when exactly this
+        user authorized the profile — otherwise the legacy dir is left untouched."""
+        legacy = self.managed_profile_dir(profile_id)
+        if target.exists() or not legacy.is_dir():
+            return
+        try:
+            owners = self._auth.users_authorizing(profile_id)
+        except Exception:
+            return
+        if owners != [user_id] or self.profile_locked(legacy):
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            legacy.rename(target)
+            logger.info("Moved legacy Chrome profile dir for %s to its owner's isolated location", profile_id)
+        except OSError as exc:
+            logger.warning("Could not adopt legacy Chrome profile dir for %s: %s", profile_id, exc)
 
     @staticmethod
     def read_devtools_port(user_data_dir: Path) -> Optional[int]:
@@ -231,21 +268,27 @@ class PersistentBrowserSessionManager:
     # ── connection ───────────────────────────────────────────────────────────
     async def connect(self, user_id: str, profile_id: Optional[str] = None) -> BrowserStatus:
         chosen = self.resolve_profile(user_id, profile_id)
-        lock = self._locks.setdefault(chosen, asyncio.Lock())
+        key = self._key(user_id, chosen)
+        lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            conn = self._connections.get(chosen)
+            conn = self._connections.get(key)
             if conn is not None and self._is_connected(conn):
                 return self._status(conn)
             if conn is not None:
                 logger.info("CDP connection for %s was lost — reconnecting", chosen)
-                self._connections.pop(chosen, None)
-            conn = await self._open(chosen)
-            self._connections[chosen] = conn
+                self._connections.pop(key, None)
+            conn = await self._open(user_id, chosen)
+            self._connections[key] = conn
             return self._status(conn)
 
-    async def _open(self, profile_id: str) -> _Connection:
-        user_dir = self.managed_profile_dir(profile_id)
+    async def _open(self, user_id: str, profile_id: str) -> _Connection:
+        user_dir = self.managed_profile_dir(profile_id, user_id)
+        self._adopt_legacy_dir(user_id, profile_id, user_dir)
         user_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(user_dir, 0o700)   # POSIX: only this OS user may read the browser profile
+        except OSError:
+            pass
         launched = False
         port = self.read_devtools_port(user_dir)
         if not (port and await self.endpoint_alive(port)):
@@ -313,9 +356,10 @@ class PersistentBrowserSessionManager:
         """Return the agent tab for a chat session, reusing it across tasks."""
         chosen = self.resolve_profile(user_id, profile_id)
         await self.connect(user_id, chosen)
-        conn = self._connections[chosen]
+        key = self._key(user_id, chosen)
+        conn = self._connections[key]
         remembered = self._session_pages.get(session_id)
-        if remembered and remembered[0] == chosen and not self._page_closed(remembered[1]):
+        if remembered and remembered[0] == key and not self._page_closed(remembered[1]):
             return remembered[1]
         page = None
         for candidate in conn.context.pages:   # adopt the blank tab Chrome opened at launch
@@ -325,7 +369,7 @@ class PersistentBrowserSessionManager:
                 break
         if page is None:
             page = await conn.context.new_page()
-        self._session_pages[session_id] = (chosen, page)
+        self._session_pages[session_id] = (key, page)
         return page
 
     async def new_tab(self, session_id: str, user_id: str, url: Optional[str] = None):
@@ -359,10 +403,10 @@ class PersistentBrowserSessionManager:
 
     async def status(self, user_id: str) -> BrowserStatus:
         active = self._auth.active_profile(user_id)
-        conn = self._connections.get(active) if active else None
+        conn = self._connections.get(self._key(user_id, active)) if active else None
         if conn is None:
             return BrowserStatus(connected=False, profile_id=active,
-                                 managed_profile_dir=str(self.managed_profile_dir(active)) if active else None)
+                                 managed_profile_dir=str(self.managed_profile_dir(active, user_id)) if active else None)
         return self._status(conn)
 
     def forget_session(self, session_id: str) -> None:
@@ -384,11 +428,12 @@ class PersistentBrowserSessionManager:
     async def close_browser(self, user_id: str, profile_id: Optional[str] = None) -> bool:
         """Quit Chrome for a profile. ONLY for an explicit user request."""
         chosen = profile_id or self._auth.active_profile(user_id)
-        conn = self._connections.pop(chosen, None) if chosen else None
+        key = self._key(user_id, chosen) if chosen else None
+        conn = self._connections.pop(key, None) if key else None
         if conn is None:
             return False
         for sid, (pid, _) in list(self._session_pages.items()):
-            if pid == chosen:
+            if pid == key:
                 self._session_pages.pop(sid, None)
         try:
             cdp = await conn.browser.new_browser_cdp_session()

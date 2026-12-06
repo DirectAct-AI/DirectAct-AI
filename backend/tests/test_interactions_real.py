@@ -143,14 +143,16 @@ async def test_ads_are_refused_skip_ad_allowed_organic_result_used(page, site):
     assert human.asked == []           # ads are refused without bothering the user
 
 
-async def test_unexpected_navigation_to_other_site_is_flagged(page, site):
+async def test_click_into_local_network_is_undone(page, site):
+    """SEC F-02: a page link/script that sends the agent to a host the user never named
+    (here: localhost, a different origin than the user's 127.0.0.1 site) is refused and undone."""
     llm = ScriptedLLM([
         lambda p: {"action": "click", "ref": ref(p, "Show details"), "reason": "expand details on this page"},
-        lambda p: {"action": "done", "summary": "Model X"},
+        lambda p: {"action": "done", "summary": "stayed"},
     ], verify=lambda p: True)
     res, _ = await run_agent(page, llm, "show details", f"{site}/away")
-    step = [h for h in res.history if "Show details" in h][0]
-    assert "UNEXPECTED: moved to another site (localhost)" in step
+    assert any(h.startswith("REFUSED by policy: the page tried to take the agent to localhost") for h in res.history)
+    assert page.url.startswith(site) and page.url.endswith("/away")
 
 
 async def test_captcha_handoff_is_verified_on_live_page(page, site):

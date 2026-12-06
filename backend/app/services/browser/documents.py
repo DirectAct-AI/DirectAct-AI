@@ -15,7 +15,10 @@ from html import unescape
 from typing import Optional
 
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 MAX_PAGES = 400
+MAX_PAGE_CHARS = 20_000
+PARSE_TIMEOUT_S = 45.0
 DANGEROUS_EXTENSIONS = frozenset({
     ".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
     ".jar", ".apk", ".dmg", ".pkg", ".app", ".sh", ".dll", ".lnk", ".reg", ".cpl", ".msix", ".appx", ".iso",
@@ -119,7 +122,7 @@ def extract_document(data: bytes, mime: Optional[str] = None, name: Optional[str
                 except Exception as exc:
                     raise DocumentError("The PDF is password-protected; please open it yourself.") from exc
             for page in reader.pages[:MAX_PAGES]:
-                doc.pages.append(page.extract_text() or "")
+                doc.pages.append((page.extract_text() or "")[:MAX_PAGE_CHARS])
             meta = reader.metadata
             doc.title = (meta.title if meta and meta.title else "") or ""
         except DocumentError:
@@ -153,3 +156,14 @@ def safe_filename(name: str) -> str:
 def is_dangerous_filename(name: str) -> bool:
     low = (name or "").lower()
     return any(low.endswith(ext) for ext in DANGEROUS_EXTENSIONS)
+
+
+async def extract_document_async(data: bytes, mime: Optional[str] = None, name: Optional[str] = None,
+                                 timeout: float = PARSE_TIMEOUT_S) -> DocumentContent:
+    """Parse off the event loop with a time limit, so a hostile or huge PDF cannot freeze
+    the server (pypdf additionally caps decompression output internally)."""
+    import asyncio
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(extract_document, data, mime, name), timeout)
+    except asyncio.TimeoutError as exc:
+        raise DocumentError(f"Reading the document took longer than {int(timeout)} s — it was skipped.") from exc

@@ -8,7 +8,8 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from passlib.context import CryptContext
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,11 +49,22 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 def decode_access_token(token: str) -> Optional[dict]:
     """Decode and validate a JWT access token. Returns None on any failure."""
+    if not token or len(token) > 4096:
+        return None
     try:
-        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-        return payload
+        # Algorithm pinned (no "none"/algorithm confusion); exp and sub are mandatory.
+        return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm],
+                          options={"require": ["exp", "sub"]})
     except JWTError:
         return None
+
+
+def token_is_current(payload: dict, user) -> bool:
+    """Tokens carry the user's token_version; signing out bumps it and revokes them all."""
+    try:
+        return int(payload.get("tv", 0)) == int(getattr(user, "token_version", 0) or 0)
+    except (TypeError, ValueError):
+        return False
 
 
 async def get_current_user(
@@ -89,10 +101,10 @@ async def get_current_user(
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not token_is_current(payload, user):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
+            detail="Session expired — please sign in again",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -120,7 +132,7 @@ async def get_user_from_token_string(token: str, db: AsyncSession) -> Optional[o
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not token_is_current(payload, user):
         return None
 
     return user

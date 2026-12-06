@@ -23,13 +23,13 @@ class ConnectionManager:
         # session_id → set of websocket connections
         self.active_connections: Dict[str, Set[WebSocket]] = {}
 
-    async def connect(self, websocket: WebSocket, session_id: str):
+    async def connect(self, websocket: WebSocket, session_id: str, subprotocol: str | None = None):
         """Accept and register a new WebSocket connection.
 
         Only one live socket is kept per session so React StrictMode remounts
         and reconnects cannot double-append the same stream chunks.
         """
-        await websocket.accept()
+        await websocket.accept(subprotocol=subprotocol)
         existing = self.active_connections.get(session_id)
         if existing:
             for old in list(existing):

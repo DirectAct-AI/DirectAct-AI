@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="info")
 
     # Server
-    host: str = Field(default="0.0.0.0")
+    host: str = Field(default="127.0.0.1")  # local app: never listen on all interfaces by default
     port: int = Field(default=8000)
 
     # CORS — stored as str in .env, parsed via validator

@@ -461,6 +461,8 @@ class ExecutionOrchestrator:
     async def _log_action(self, db, action_id, session_id, action_type, description,
                           command, status, threat_level, requires_approval, error_message=""):
         from app.models.models import ActionLog, ActionStatus, ThreatLevel as TL
+        from app.services.memory_redaction import redact
+        command, description = redact(command or ""), redact(description or "")   # no secrets at rest
         try:
             status_map = {
                 "pending": ActionStatus.PENDING, "awaiting_approval": ActionStatus.AWAITING_APPROVAL,

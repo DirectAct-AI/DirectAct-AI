@@ -138,7 +138,7 @@ async def test_launches_once_and_reuses_session_and_tab_across_tasks(env):
     store.authorize("u1", PROFILE)
     status = await mgr.connect("u1")
     assert status.connected and status.launched_by_directact and status.port == 9555
-    assert launcher.launches == [str(mgr.managed_profile_dir("Profile 2"))]
+    assert launcher.launches == [str(mgr.managed_profile_dir("Profile 2", "u1"))]
     assert pw.browsers[0][0] == "http://127.0.0.1:9555"
     page_task1 = await mgr.page_for_session("s1", "u1")
     page_task2 = await mgr.page_for_session("s1", "u1")
@@ -151,7 +151,7 @@ async def test_launches_once_and_reuses_session_and_tab_across_tasks(env):
 async def test_attaches_to_running_chrome_without_launching(env):
     mgr, store, pw, launcher, alive = env
     store.authorize("u1", PROFILE)
-    d = mgr.managed_profile_dir("Profile 2")
+    d = mgr.managed_profile_dir("Profile 2", "u1")
     d.mkdir(parents=True)
     (d / "DevToolsActivePort").write_text("9777\n/devtools/browser/y")
     (d / "lockfile").write_text("")                       # Chrome owns the dir …
@@ -163,7 +163,7 @@ async def test_attaches_to_running_chrome_without_launching(env):
 async def test_locked_profile_without_devtools_is_reported_never_killed(env):
     mgr, store, pw, launcher, _ = env
     store.authorize("u1", PROFILE)
-    d = mgr.managed_profile_dir("Profile 2")
+    d = mgr.managed_profile_dir("Profile 2", "u1")
     d.mkdir(parents=True)
     (d / "lockfile").write_text("")                       # in use by a non-debuggable Chrome
     with pytest.raises(BrowserSessionError) as e:
@@ -204,3 +204,39 @@ async def test_shutdown_detaches_without_closing_and_close_is_explicit(env):
     assert await mgr.close_browser("u1") is True           # explicit user request
     assert browser2.cdp_calls == ["Browser.close"]
     assert await mgr.close_browser("u1") is False
+
+
+async def test_accounts_never_share_a_chrome_profile_session(env):
+    """SEC F-01: two Direct Act accounts authorizing the same Chrome profile get separate
+    user-data dirs, separate CDP connections and separate tabs."""
+    mgr, store, pw, launcher, _ = env
+    store.authorize("u1", PROFILE)
+    store.authorize("u2", PROFILE)
+    s1 = await mgr.connect("u1")
+    s2 = await mgr.connect("u2")
+    d1, d2 = mgr.managed_profile_dir("Profile 2", "u1"), mgr.managed_profile_dir("Profile 2", "u2")
+    assert d1 != d2 and launcher.launches == [str(d1), str(d2)]
+    assert s1.managed_profile_dir == str(d1) and s2.managed_profile_dir == str(d2)
+    p1 = await mgr.page_for_session("s1", "u1")
+    p2 = await mgr.page_for_session("s2", "u2")
+    assert p1 is not p2 and len(pw.browsers) == 2
+    assert (await mgr.status("u2")).managed_profile_dir == str(d2)
+    # closing u2's browser never touches u1's connection
+    assert mgr._key("u1", "Profile 2") in mgr._connections
+
+
+async def test_legacy_profile_dir_adopted_only_by_its_single_owner(env):
+    mgr, store, pw, launcher, _ = env
+    legacy = mgr.managed_profile_dir("Profile 2")
+    legacy.mkdir(parents=True)
+    (legacy / "marker").write_text("signed-in state")
+    store.authorize("u1", PROFILE)
+    store.authorize("u2", PROFILE)
+    await mgr.connect("u1")                           # two owners → legacy dir stays put
+    assert (legacy / "marker").exists() and not (mgr.managed_profile_dir("Profile 2", "u1") / "marker").exists()
+    store.revoke("u2", "Profile 2")
+    mgr2_dir = mgr.managed_profile_dir("Profile 2", "u3")
+    store.authorize("u3", PROFILE)
+    store.revoke("u1", "Profile 2")                   # u3 is now the only owner
+    await mgr.connect("u3")
+    assert (mgr2_dir / "marker").read_text() == "signed-in state" and not legacy.exists()

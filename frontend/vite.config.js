@@ -3,8 +3,34 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 
+/**
+ * Production Content-Security-Policy (injected at build only: the dev server needs inline HMR scripts).
+ * frame-ancestors / X-Frame-Options cannot be set from a meta tag — the serving backend adds them.
+ */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",          // Motion animates via inline style attributes
+  "img-src 'self' data: blob:",                 // no remote images (blocks pixel/URL exfiltration)
+  "font-src 'self'",
+  "connect-src 'self' ws: wss:",
+  "frame-src 'self' blob:",                     // PDF preview of the user's own downloaded files
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+
+const cspPlugin = {
+  name: 'directact-csp',
+  apply: 'build',
+  transformIndexHtml(html) {
+    return html.replace('<meta charset="UTF-8" />',
+      `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />\n    <meta name="referrer" content="no-referrer" />`);
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), cspPlugin],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
   build: {
     target: 'es2022',

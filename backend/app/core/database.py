@@ -59,6 +59,10 @@ def _apply_compatibility_migrations(connection) -> None:
             "ALTER TABLE sessions ADD COLUMN user_id VARCHAR(36)"
         ))
 
+    users_columns = {column["name"] for column in inspect(connection).get_columns("users")}
+    if "token_version" not in users_columns:   # additive, non-destructive
+        connection.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
+
     _ensure_memory_fts(connection)
 
 

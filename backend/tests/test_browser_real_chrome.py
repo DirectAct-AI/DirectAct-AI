@@ -59,7 +59,7 @@ async def test_chrome_survives_tasks_and_backend_restart(tmp_path):
         mgr2 = _manager(tmp_path, store)
         status2 = await mgr2.connect("u1")
         assert status2.port == port and not status2.launched_by_directact
-        titles = [await p.title() for p in mgr2._connections["Default"].context.pages]
+        titles = [await p.title() for p in mgr2._connections[mgr2._key("u1", "Default")].context.pages]
         assert "Task one" in titles
     finally:
         closer = locals().get("mgr2") or mgr
