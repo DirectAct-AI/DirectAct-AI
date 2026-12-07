@@ -1,6 +1,6 @@
 import { Eye, Hand, Lock, Repeat2 } from 'lucide-react';
 import { CreatorsGrid, GuidanceSection } from '../People.jsx';
-import { INSTITUTION } from '../content.js';
+import { CREATORS, INSTITUTION } from '../content.js';
 import { Container, CtaBand, PageHero, Reveal, SectionHeading } from '../ui.jsx';
 
 const PRINCIPLES = [
@@ -84,7 +84,7 @@ export default function About() {
             title="The people who created Direct Act."
             lead={`Academic affiliation: ${INSTITUTION.department}, ${INSTITUTION.name}.`}
           />
-          <div className="mt-12"><CreatorsGrid /></div>
+          <div className="mt-12"><CreatorsGrid creators={[...CREATORS].reverse()} /></div>
         </Container>
       </section>
 

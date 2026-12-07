@@ -70,10 +70,10 @@ export function CreatorCard({ creator, index = 0 }) {
   );
 }
 
-export function CreatorsGrid() {
+export function CreatorsGrid({ creators = CREATORS }) {
   return (
     <div className="mx-auto grid max-w-[900px] gap-6 sm:grid-cols-2 md:gap-8">
-      {CREATORS.map((c, i) => <CreatorCard key={c.id} creator={c} index={i} />)}
+      {creators.map((c, i) => <CreatorCard key={c.id} creator={c} index={i} />)}
     </div>
   );
 }

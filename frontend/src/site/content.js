@@ -29,7 +29,7 @@ export const CREATORS = [
     height: 960,
     // Square studio portrait on black; keep the face in the upper-middle of a 4:5 frame.
     position: '50% 30%',
-    alt: 'Portrait of Anand Rokade in a black suit and tie against a black background',
+    alt: 'Portrait of Anand Rokade in a black suit and tie against a white background',
     tone: 'dark',
   },
   {

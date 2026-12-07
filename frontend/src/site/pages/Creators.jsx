@@ -1,5 +1,5 @@
 import { CreatorsGrid, GuidanceSection } from '../People.jsx';
-import { INSTITUTION } from '../content.js';
+import { CREATORS, INSTITUTION } from '../content.js';
 import { Container, CtaBand, PageHero, Reveal } from '../ui.jsx';
 
 export default function Creators() {
@@ -8,12 +8,12 @@ export default function Creators() {
       <PageHero
         eyebrow="Our creators"
         title="Meet the people who built Direct Act."
-        lead={`Direct Act was created by Anand Rokade and Mihir Patwardhan. Academic affiliation: ${INSTITUTION.department}, ${INSTITUTION.name}.`}
+        lead={`Direct Act was created by Mihir Patwardhan and Anand Rokade. Academic affiliation: ${INSTITUTION.department}, ${INSTITUTION.name}.`}
       />
 
       <section>
         <Container className="py-16 md:py-24">
-          <CreatorsGrid />
+          <CreatorsGrid creators={[...CREATORS].reverse()} />
         </Container>
       </section>
 

@@ -195,7 +195,7 @@ function SiteFooter() {
 
         <div className="mt-14 flex flex-col gap-3 border-t border-line pt-6 text-xs leading-relaxed text-faint md:flex-row md:items-start md:justify-between">
           <p className="max-w-2xl">
-            Created by {CREATORS.map((c) => c.name).join(' and ')}, {INSTITUTION.department}, {INSTITUTION.short}.{' '}
+            Created by {[...CREATORS].reverse().map((c) => c.name).join(' and ')}, {INSTITUTION.department}, {INSTITUTION.short}.{' '}
             <span className="text-muted">{GUIDANCE_PHRASE}.</span>
           </p>
           <p className="shrink-0">© {new Date().getFullYear()} Direct Act project</p>
