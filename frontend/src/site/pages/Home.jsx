@@ -264,11 +264,11 @@ export default function Home() {
             align="center"
             index="05"
             eyebrow="The people behind it"
-            title="Created by Anand Rokade and Mihir Patwardhan."
+            title="Created by Mihir Patwardhan and Anand Rokade."
             lead={`Project Creators · ${INSTITUTION.department} · ${INSTITUTION.name}`}
           />
           <div className="mx-auto mt-14 grid max-w-3xl gap-4 sm:grid-cols-2">
-            {CREATORS.map((c, i) => (
+            {[...CREATORS].reverse().map((c, i) => (
               <Reveal key={c.id} delay={i * 0.1}>
                 <div className="group flex items-center gap-4 rounded-[22px] border border-line bg-surface p-4">
                   <img
