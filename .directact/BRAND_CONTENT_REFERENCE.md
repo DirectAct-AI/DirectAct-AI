@@ -13,8 +13,8 @@ Source of truth in code: `frontend/src/site/content.js` (covered by `src/site/__
 
 Photo mapping verified by looking at the files: the portrait with **ROKADE** on the black suit, black background →
 Anand Rokade (source on this PC: `Desktop\abr oic.jpeg`, 1254×1254). The portrait with glasses on a white background →
-Mihir Patwardhan (source: `Downloads\Professional Passport Portrait.png`, 1090×1443; `Downloads\photo_mihir.jpg` is a
-smaller copy of the same photo). Images were only resized and re-encoded to WebP (q84) — no crop, retouch or face edit.
+Mihir Patwardhan (source: the photo the team attached to the brief, `profile_Photo.jpeg`, 1254×1254; replaced an earlier
+crop of the same portrait found in Downloads). Anand's attached photo is byte-identical to `Desktop\abr oic.jpeg`. Images were only resized and re-encoded to WebP (q84) — no crop, retouch or face edit.
 Cards crop with `object-position` only.
 
 ## Guidance (exact phrase — do not change)

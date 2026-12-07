@@ -40,8 +40,9 @@ export const CREATORS = [
     photo: '/assets/team/mihir-patwardhan.webp',
     photoSmall: '/assets/team/mihir-patwardhan-480.webp',
     width: 960,
-    height: 1271,
-    position: '50% 28%',
+    height: 960,
+    // Square studio portrait on white; keep the face in the upper-middle of a 4:5 frame.
+    position: '50% 30%',
     alt: 'Portrait of Mihir Patwardhan wearing glasses and a dark suit against a white background',
     tone: 'light',
   },
