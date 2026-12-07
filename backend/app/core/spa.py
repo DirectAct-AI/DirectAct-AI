@@ -51,7 +51,9 @@ def mount_spa(app: FastAPI, dist_dir: Path) -> bool:
         except ValueError:
             raise HTTPException(404, "Not found")
         if target.is_file() and not target.is_symlink():
-            cache = ("public, max-age=31536000, immutable" if parts and parts[0] == "assets"
+            # Vite's content-hashed bundle files sit directly in assets/; anything deeper (e.g. assets/team/
+            # photos) keeps a stable name and must be revalidated.
+            cache = ("public, max-age=31536000, immutable" if len(parts) == 2 and parts[0] == "assets"
                      else "no-cache")
             if target.name == "index.html":
                 cache = "no-store"

@@ -29,8 +29,41 @@ const cspPlugin = {
   },
 };
 
+/**
+ * sitemap.xml + robots.txt for the public website, generated at build from src/site/pages.js.
+ * Set SITE_URL (e.g. https://directact.example) when building for a public deployment; absolute URLs
+ * are required in a sitemap. Without it the local address is used.
+ */
+const seoFilesPlugin = {
+  name: 'directact-seo-files',
+  apply: 'build',
+  async generateBundle() {
+    const { PUBLIC_PAGES } = await import('./src/site/pages.js');
+    const origin = (process.env.SITE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    const today = new Date().toISOString().slice(0, 10);
+    const urls = PUBLIC_PAGES.map((p) =>
+      `  <url><loc>${origin}${p.path}</loc><lastmod>${today}</lastmod><priority>${p.priority}</priority></url>`).join('\n');
+    this.emitFile({ type: 'asset', fileName: 'sitemap.xml',
+      source: `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls}
+</urlset>
+` });
+    this.emitFile({ type: 'asset', fileName: 'robots.txt',
+      source: `User-agent: *
+Allow: /
+Disallow: /app
+Disallow: /login
+Disallow: /signup
+Disallow: /api/
+
+Sitemap: ${origin}/sitemap.xml
+` });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cspPlugin],
+  plugins: [react(), tailwindcss(), cspPlugin, seoFilesPlugin],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
   build: {
     target: 'es2022',

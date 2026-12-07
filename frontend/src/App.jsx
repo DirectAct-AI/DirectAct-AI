@@ -7,7 +7,17 @@ import { ConfirmHost } from './components/ui/Confirm.jsx';
 import { ToastHost } from './components/ui/Toast.jsx';
 import { LogoMark } from './components/brand/Logo.jsx';
 
-const Landing = lazy(() => import('./pages/Landing.jsx'));
+const SiteLayout = lazy(() => import('./site/SiteLayout.jsx'));
+const Home = lazy(() => import('./site/pages/Home.jsx'));
+const Features = lazy(() => import('./site/pages/Features.jsx'));
+const HowItWorks = lazy(() => import('./site/pages/HowItWorks.jsx'));
+const About = lazy(() => import('./site/pages/About.jsx'));
+const Creators = lazy(() => import('./site/pages/Creators.jsx'));
+const Security = lazy(() => import('./site/pages/Security.jsx'));
+const Faq = lazy(() => import('./site/pages/Faq.jsx'));
+const Contact = lazy(() => import('./site/pages/Contact.jsx'));
+const Privacy = lazy(() => import('./site/pages/Legal.jsx').then((m) => ({ default: m.Privacy })));
+const Terms = lazy(() => import('./site/pages/Legal.jsx').then((m) => ({ default: m.Terms })));
 const AuthPage = lazy(() => import('./pages/AuthPage.jsx'));
 const NotFound = lazy(() => import('./pages/NotFound.jsx'));
 const AppShell = lazy(() => import('./layouts/AppShell.jsx'));
@@ -75,12 +85,24 @@ export default function App() {
       <ScrollToTop />
       <Suspense fallback={<FullScreenLoader />}>
         <Routes>
-          <Route path="/" element={<Landing />} />
+          {/* Public website (its own shell; the intro plays once per browser session) */}
+          <Route element={<SiteLayout />}>
+            <Route path="/" element={<Home />} />
+            <Route path="/features" element={<Features />} />
+            <Route path="/how-it-works" element={<HowItWorks />} />
+            <Route path="/about" element={<About />} />
+            <Route path="/creators" element={<Creators />} />
+            <Route path="/team" element={<Navigate to="/creators" replace />} />
+            <Route path="/security" element={<Security />} />
+            <Route path="/faq" element={<Faq />} />
+            <Route path="/contact" element={<Contact />} />
+            <Route path="/privacy" element={<Privacy />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
           <Route path="/login" element={<GuestOnly><AuthPage mode="login" /></GuestOnly>} />
           <Route path="/signup" element={<GuestOnly><AuthPage mode="signup" /></GuestOnly>} />
           <Route path="/dashboard" element={<Navigate to="/app" replace />} />
-          <Route path="/about" element={<Navigate to="/#how" replace />} />
-          <Route path="/contact" element={<Navigate to="/" replace />} />
           <Route path="/app" element={<RequireAuth><AppShell /></RequireAuth>}>
             <Route index element={<Workspace />} />
             <Route path="c/:sessionId" element={<Workspace />} />
@@ -89,7 +111,6 @@ export default function App() {
             <Route path="browser" element={<BrowserPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
-          <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
       <ConfirmHost />

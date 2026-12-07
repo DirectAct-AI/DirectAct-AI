@@ -148,6 +148,28 @@
   mask-image: radial-gradient(ellipse at 50% 30%, black 20%, transparent 70%);
 }
 
+/* ── Public website ─────────────────────────────────────────────────────── */
+@utility text-fluid-hero { font-size: clamp(2.35rem, 1.2rem + 4.6vw, 5.25rem); line-height: 1.0; letter-spacing: -0.035em; }
+@utility ember-bloom {
+  border-radius: 9999px;
+  background: radial-gradient(circle, color-mix(in oklab, var(--ember) 16%, transparent), transparent 68%);
+}
+@keyframes da-dash { to { stroke-dashoffset: 0; } }
+@keyframes da-travel { 0% { offset-distance: 0%; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+@utility animate-travel { animation: da-travel 4.8s cubic-bezier(.45,.05,.35,1) infinite; }
+@keyframes da-ping { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(2.6); opacity: 0; } }
+@utility animate-ping-soft { animation: da-ping 1.8s cubic-bezier(0, 0, .2, 1) infinite; }
+
+.prose-site { max-width: 72ch; line-height: 1.75; color: var(--muted); }
+.prose-site h2 { margin-top: 2.5rem; font-size: 1.4rem; font-weight: 600; color: var(--text); }
+.prose-site h3 { margin-top: 1.6rem; font-size: 1.08rem; font-weight: 600; color: var(--text); }
+.prose-site p, .prose-site ul { margin-top: 0.85rem; }
+.prose-site ul { list-style: disc; padding-left: 1.25rem; }
+.prose-site li + li { margin-top: 0.35rem; }
+.prose-site strong { color: var(--text); font-weight: 600; }
+.prose-site a { color: var(--ember); text-decoration: underline; text-underline-offset: 3px; }
+.prose-site code { font-family: var(--font-mono); font-size: .88em; background: var(--raised); padding: .1em .35em; border-radius: 6px; }
+
 @keyframes da-breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.82); } }
 @utility animate-breathe { animation: da-breathe 1.8s ease-in-out infinite; }
 @keyframes da-spin { to { transform: rotate(360deg); } }

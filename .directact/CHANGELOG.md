@@ -83,3 +83,17 @@
 - Router: e-mail domains/file names are not sites; imperative operations route to the browser.
 - Tests: backend 259 passed / 9 skipped; new scripted real-Chrome tests 12 passed; live AI on local sandbox 8/8
   passed (DIRECTACT_LIVE_AI=1); frontend vitest 15 passed, build OK. NOT RUN: real third-party sites, user's own Chrome.
+
+## 2026-12-07 — Brand website
+- New multi-page public website in `frontend/src/site/` (React JSX + Tailwind 4 + Motion, no TypeScript, no new dependencies):
+  Home, Features, How it works, About, Our creators, Security, FAQ, Contact, Privacy, Terms, branded 404. Replaces `pages/Landing.jsx`.
+- Brand: "Signal → Act" intro animation (~1.75 s, first visit per session, skippable, reduced-motion aware), live-trace hero
+  visual (CSS 3D), animated 7-stage flow, OG image, PNG icons, web manifest. Design system: `.directact/BRAND_DESIGN_SYSTEM.md`.
+- Creators: Anand Rokade and Mihir Patwardhan (Project Creator, E&TC Engineering, PICT Pune) with the supplied photos (WebP) and
+  exact LinkedIn URLs; guidance section with the exact phrase "Under the Guidance of Ms. A. R. Bankar Ma'am" (About after creators,
+  Creators page, Home, footer). Facts: `.directact/BRAND_CONTENT_REFERENCE.md`.
+- Backend: `POST /api/v1/contact` (origin check, honeypot, minimum fill time, per-IP and global rate limits, length/control-char
+  validation) storing to `contact_messages`; `spa.py` caches only Vite's flat hashed assets as immutable.
+- SEO: per-page title/description/canonical/OG via `site/Seo.jsx`; sitemap.xml + robots.txt generated at build (`SITE_URL`).
+- Tests: frontend 21 passed (6 new); backend security/spa/contact/config 73 passed (6 new contact tests); real-Chrome QA of 11
+  routes × 10 viewports with no overflow or JS errors; intro, contact and login redirect checks passed. State: `BRAND_WEBSITE_STATE.md`.

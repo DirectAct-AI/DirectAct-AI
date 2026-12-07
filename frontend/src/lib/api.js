@@ -52,6 +52,11 @@ export const authApi = {
   logoutAll: () => http.post('/auth/logout-all'),
 };
 
+// ── Public contact form (no sign-in needed) ──
+export const contactApi = {
+  send: (body) => http.post('/contact', body).then((r) => r.data),
+};
+
 // ── Conversations (sessions) + messages ──
 export const sessionsApi = {
   list: () => http.get('/sessions', { params: { limit: 100 } }).then((r) => r.data),

@@ -39,6 +39,7 @@ async def init_db():
     """Create tables and apply small compatibility migrations on startup."""
     import app.models.models  # noqa: F401  (register tables)
     import app.models.memory  # noqa: F401
+    import app.models.contact  # noqa: F401
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_apply_compatibility_migrations)
