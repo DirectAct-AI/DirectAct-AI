@@ -134,15 +134,32 @@ _SNAPSHOT_JS = r"""
     /(verification code|enter the code|one-time (pass)?code|two-step verification|2-step verification|authenticator app)/.test(lower);
   const captchaFrame = Array.from(document.querySelectorAll('iframe')).some(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || '') && visible(f));
   const captcha = captchaFrame || /(verify you are human|i'?m not a robot|complete the captcha|security check to continue)/.test(lower);
+  // Media players: real playback state plus generic advertisement indicators around the player
+  // (ad-state class/label markers, "Ad"/"Sponsored"/"Ad 1 of 2"/"Skip in N" badges). No site-specific selectors.
+  const AD_STATE = /(^|[\s_-])(ad-showing|ad-playing|ad-interrupting|ad-container|ad-overlay|ad-break|adbreak|preroll|ad-module|ima-ad)([\s_-]|$)/i;
+  const AD_TEXT = /(^|\n)\s*(ad|ads|advertisement|sponsored)\s*([·•:|-]|\d|$)|\bad \d+ of \d+\b|video will (play|start) after (the )?ad|skip (ad|ads|in \d+)|\bad ends in\b/i;
+  const media = Array.from(document.querySelectorAll('video,audio')).filter(m => m.tagName === 'AUDIO' || visible(m)).slice(0, 4).map(m => {
+    let node = m, ad = false;
+    for (let d = 0; node && d < 6 && !ad; d++, node = node.parentElement) {
+      const attrs = [node.id, typeof node.className === 'string' ? node.className : '', node.getAttribute && node.getAttribute('aria-label')].join(' ');
+      if (AD_STATE.test(attrs)) ad = true;
+      else if (d >= 1 && d <= 3 && AD_TEXT.test(text(node.innerText, 400))) ad = true;
+    }
+    return { kind: m.tagName.toLowerCase(), paused: m.paused, ended: m.ended, muted: m.muted,
+             time: Math.round(m.currentTime * 10) / 10, duration: isFinite(m.duration) ? Math.round(m.duration) : null,
+             ad_indicators: ad };
+  });
   const alerts = Array.from(document.querySelectorAll('[role=alert],[aria-live=assertive],[aria-live=polite],.error,.alert'))
     .filter(visible).map(a => text(a.innerText, 160)).filter(Boolean).slice(0, 5);
   const modal = Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]')).some(visible);
   const consent = /(we use cookies|cookie (settings|preferences|policy|consent)|accept (all )?cookies|manage (cookie|consent)|your privacy choices|consent to (our|the) use)/.test(lower);
-  const secWarn = location.protocol === 'chrome-error:' || /(your connection is not private|privacy error|deceptive site ahead|dangerous site|err_cert)/.test(lower);
+  // Certificate / Safe Browsing interstitials only. A plain load failure ("This site can't be reached",
+  // DNS/connection errors) is also a chrome-error: page but is a navigation failure the agent recovers from.
+  const secWarn = /(your connection is not private|privacy error|deceptive site ahead|dangerous site|err_cert|err_ssl|security risk ahead|unsafe site)/.test(lower);
   return {
     url: location.href, title: document.title, text: bodyText,
     headings: Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible).slice(0, 15).map(h => text(h.innerText, 100)),
-    alerts, elements: out, signals: { login_form: pw, two_factor: otp, captcha, security_warning: secWarn, modal_open: modal, consent_banner: consent },
+    alerts, media, elements: out, signals: { login_form: pw, two_factor: otp, captcha, security_warning: secWarn, modal_open: modal, consent_banner: consent },
     scroll: { y: Math.round(scrollY), height: Math.round(document.documentElement.scrollHeight), viewport: innerHeight },
   };
 }
@@ -196,6 +213,7 @@ class PageSnapshot:
     signals: dict[str, bool]
     scroll: dict[str, int]
     alerts: list[str] = field(default_factory=list)
+    media: list[dict] = field(default_factory=list)
 
     def element(self, ref: str) -> Optional[PageElement]:
         return next((e for e in self.elements if e.ref == ref), None)
@@ -218,6 +236,16 @@ class PageSnapshot:
             lines.append("Page notes: " + "; ".join(notes))
         if self.alerts:
             lines.append("Alerts/validation messages: " + " | ".join(self.alerts))
+        for m in self.media:
+            skip = [e for e in self.elements if e.attrs.get("skip_ad")]
+            state = ("ended" if m.get("ended") else "paused" if m.get("paused") else "playing")
+            line = (f"Media: {m.get('kind')} {state} at {m.get('time')}s"
+                    + (f" of {m.get('duration')}s" if m.get("duration") else "") + (" (muted)" if m.get("muted") else ""))
+            if m.get("ad_indicators"):
+                line += ("; an ADVERTISEMENT appears to be playing; skip control: "
+                         + (", ".join(f"[{e.ref}] {'DISABLED (not yet skippable)' if e.attrs.get('disabled') else 'enabled'}"
+                                      for e in skip) or "none visible (cannot be skipped now)"))
+            lines.append(line)
         lines.append("Interactive elements:")
         lines += [e.describe() for e in self.elements[:max_elements]] or ["(none)"]
         lines.append("Visible text (truncated):")
@@ -236,4 +264,5 @@ async def inspect_page(page: Any, max_elements: int = 150) -> PageSnapshot:
         headings=raw.get("headings", []), elements=elements,
         signals={k: bool(v) for k, v in (raw.get("signals") or {}).items()},
         scroll=raw.get("scroll") or {}, alerts=[str(a) for a in (raw.get("alerts") or [])][:5],
+        media=[m for m in (raw.get("media") or []) if isinstance(m, dict)][:4],
     )

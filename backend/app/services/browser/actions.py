@@ -14,7 +14,7 @@ import re
 from enum import Enum
 from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 from app.services.browser.inspector import REF_ATTR
 from app.services.security_guard import security_guard
@@ -24,8 +24,14 @@ ALLOWED_KEYS = frozenset({"Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "Pag
 
 
 class _Base(BaseModel):
-    reason: str = Field(default="", max_length=400)
+    reason: str = Field(default="", max_length=1000)
     model_config = {"extra": "ignore"}
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _short_reason(cls, v):
+        # The reason is commentary (the model's comparison of options); a long one is shortened, not rejected.
+        return str(v or "")[:1000]
 
 
 class NavigateAction(_Base):
@@ -47,6 +53,17 @@ class NavigateAction(_Base):
 class ClickAction(_Base):
     action: Literal["click"]
     ref: str = Field(pattern=_REF_PATTERN)
+    target: Optional[str] = Field(default=None, max_length=200)   # visible name of the element meant (grounding check)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _target_alias(cls, v):
+        # models sometimes name the element as "text"/"name"; treat it as the grounding target
+        if isinstance(v, dict) and not v.get("target"):
+            alias = v.get("text") or v.get("name")
+            if isinstance(alias, str) and alias.strip():
+                v = {**v, "target": alias[:200]}
+        return v
 
 
 class TypeAction(_Base):
@@ -148,7 +165,20 @@ class WaitAction(_Base):
 
 class AskUserAction(_Base):
     action: Literal["ask_user"]
-    question: str = Field(min_length=3, max_length=600)
+    question: str = Field(min_length=3, max_length=1200)
+    options: list[str] = Field(default_factory=list, max_length=6)   # shortlist the user can pick from
+
+    @field_validator("options")
+    @classmethod
+    def _opts(cls, v: list[str]) -> list[str]:
+        return [str(o).strip()[:120] for o in v if str(o).strip() and str(o).strip().lower() != "cancel"]
+
+
+class MediaAction(_Base):
+    """Control or inspect the main video/audio on the page (play, pause, mute, unmute, status).
+    Runs fixed, built-in code on the media element — never model-written JavaScript."""
+    action: Literal["media"]
+    command: Literal["play", "pause", "mute", "unmute", "status"] = "status"
 
 
 class DoneAction(_Base):
@@ -163,27 +193,28 @@ class FailAction(_Base):
 
 BrowserAction = Annotated[
     Union[NavigateAction, ClickAction, TypeAction, FillFormAction, UploadAction, SelectAction, CheckAction, PressAction, ScrollAction,
-          ReadAction, ReadDocumentAction, DownloadAction, NewTabAction, SwitchTabAction, GoBackAction, WaitAction, AskUserAction, DoneAction, FailAction],
+          ReadAction, ReadDocumentAction, DownloadAction, NewTabAction, SwitchTabAction, GoBackAction, WaitAction, MediaAction, AskUserAction, DoneAction, FailAction],
     Field(discriminator="action"),
 ]
 _ADAPTER = TypeAdapter(BrowserAction)
 
-ACTION_SCHEMA_HELP = """Respond with ONE JSON object, one of:
-{"action":"navigate","url":"https://…","reason":"…"}
-{"action":"click","ref":"e12","reason":"…"}
-{"action":"type","ref":"e7","text":"…","submit":false,"reason":"…"}
-{"action":"fill_form","fields":[{"ref":"e7","value":"text"},{"ref":"e9","option":"visible option"},{"ref":"e4","checked":true}],"reason":"fill several fields at once (never submits)"}
-{"action":"upload","ref":"e11","file":"<one of the AVAILABLE FILES>","reason":"…"}
-{"action":"select","ref":"e9","option":"<visible option text>","reason":"…"}
-{"action":"check","ref":"e4","checked":true,"reason":"…"}
-{"action":"press","key":"Enter|Tab|Escape|ArrowDown|ArrowUp|PageDown|PageUp|Space","reason":"…"}
-{"action":"scroll","direction":"down|up|top|bottom","reason":"…"}
-{"action":"read","ref":"e3"(optional),"reason":"…"}
-{"action":"read_document","url":"optional, default current tab","pages":"optional e.g. 1-3","query":"what to look for"}
-{"action":"download","ref":"e5","reason":"element that starts the file download"}
-{"action":"new_tab","url":"https://…"(optional)} | {"action":"switch_tab","index":0} | {"action":"go_back"}
-{"action":"wait","seconds":2,"for_text":"optional text to wait for"}
-{"action":"ask_user","question":"what you need from the user"}
+ACTION_SCHEMA_HELP = """Respond with ONE JSON object, one of the shapes below. Write "reason" FIRST — work out the choice there (compare the options against the task) — and only then the action and the ref that match it:
+{"reason":"…","action":"navigate","url":"https://…"}
+{"reason":"…","action":"click","ref":"e12","target":"the element's visible name, copied from the list"}
+{"reason":"…","action":"type","ref":"e7","text":"…","submit":false}
+{"reason":"fill several fields at once (never submits)","action":"fill_form","fields":[{"ref":"e7","value":"text"},{"ref":"e9","option":"visible option"},{"ref":"e4","checked":true}]}
+{"reason":"…","action":"upload","ref":"e11","file":"<one of the AVAILABLE FILES>"}
+{"reason":"…","action":"select","ref":"e9","option":"<visible option text>"}
+{"reason":"…","action":"check","ref":"e4","checked":true}
+{"reason":"…","action":"press","key":"Enter|Tab|Escape|ArrowDown|ArrowUp|PageDown|PageUp|Space"}
+{"reason":"…","action":"scroll","direction":"down|up|top|bottom"}
+{"reason":"…","action":"read","ref":"e3"(optional)}
+{"reason":"…","action":"read_document","url":"optional, default current tab","pages":"optional e.g. 1-3","query":"what to look for"}
+{"reason":"element that starts the file download","action":"download","ref":"e5"}
+{"reason":"…","action":"new_tab","url":"https://…"(optional)} | {"reason":"…","action":"switch_tab","index":0} | {"reason":"…","action":"go_back"}
+{"reason":"…","action":"wait","seconds":2,"for_text":"optional text to wait for"}
+{"reason":"control/check the page's main video or audio","action":"media","command":"play|pause|mute|unmute|status"}
+{"reason":"…","action":"ask_user","question":"ALL missing essentials in one question","options":["optional shortlist choice", "…"]}
 {"action":"done","summary":"what was accomplished, with evidence from the page"}
 {"action":"fail","summary":"why the task cannot be completed"}"""
 
@@ -585,6 +616,17 @@ class BrowserActionExecutor:
         if kind == "go_back":
             await page.go_back(wait_until="domcontentloaded", timeout=30000)
             return ActionResult(detail="Went back", page=page)
+        if kind == "media":
+            state = await page.evaluate(_MEDIA_JS, action.command)
+            if not state.get("found"):
+                raise ActionError(ActionErrorKind.ELEMENT_NOT_FOUND, "There is no video or audio element on this page")
+            if action.command in ("play", "status"):
+                await asyncio.sleep(1.0)            # observe real progress instead of trusting the call
+                later = await page.evaluate(_MEDIA_JS, "status")
+                state["advancing"] = bool(later.get("found")) and later.get("time", 0) > state.get("time", 0) \
+                    and not later.get("paused")
+                state["time"] = later.get("time", state.get("time"))
+            return ActionResult(detail=_media_summary(action.command, state), page=page)
         if kind == "wait":
             if action.for_text:
                 await page.get_by_text(action.for_text).first.wait_for(timeout=int(action.seconds * 1000))
@@ -650,6 +692,40 @@ def resolve_user_file(owner: Optional[tuple], name: str, artifact_root: Optional
                 if best is None or os.path.getmtime(p) > os.path.getmtime(best):
                     best = p
     return best
+
+
+# Fixed media control code (the model only chooses the command). Picks the largest visible media element.
+_MEDIA_JS = r"""
+async (command) => {
+  const els = Array.from(document.querySelectorAll('video,audio'));
+  const area = (el) => { const r = el.getBoundingClientRect(); return el.tagName === 'AUDIO' ? 1 : r.width * r.height; };
+  const el = els.filter(e => area(e) > 0).sort((a, b) => area(b) - area(a))[0];
+  if (!el) return { found: false };
+  let error = null;
+  try {
+    if (command === 'play') {
+      try { await el.play(); } catch (e) { el.muted = true; await el.play(); error = 'autoplay with sound was blocked; playing muted'; }
+    } else if (command === 'pause') el.pause();
+    else if (command === 'mute') el.muted = true;
+    else if (command === 'unmute') el.muted = false;
+  } catch (e) { error = String(e && e.message || e).slice(0, 160); }
+  return { found: true, kind: el.tagName.toLowerCase(), paused: el.paused, ended: el.ended, muted: el.muted,
+           time: Math.round(el.currentTime * 10) / 10, duration: isFinite(el.duration) ? Math.round(el.duration) : null,
+           error };
+}
+"""
+
+
+def _media_summary(command: str, st: dict) -> str:
+    bits = [f"{st.get('kind', 'media')} {command}:", "paused" if st.get("paused") else "playing",
+            f"at {st.get('time')}s" + (f" of {st.get('duration')}s" if st.get("duration") else "")]
+    if "advancing" in st:
+        bits.append("playback VERIFIED (time advancing)" if st["advancing"] else "playback NOT advancing")
+    if st.get("muted"):
+        bits.append("muted")
+    if st.get("error"):
+        bits.append(f"note: {st['error']}")
+    return " ".join(bits)
 
 
 def settings_quota_bytes() -> int:

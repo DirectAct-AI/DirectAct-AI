@@ -97,3 +97,17 @@
 - SEO: per-page title/description/canonical/OG via `site/Seo.jsx`; sitemap.xml + robots.txt generated at build (`SITE_URL`).
 - Tests: frontend 21 passed (6 new); backend security/spa/contact/config 73 passed (6 new contact tests); real-Chrome QA of 11
   routes × 10 viewports with no overflow or JS errors; intro, contact and login redirect checks passed. State: `BRAND_WEBSITE_STATE.md`.
+
+## 2026-12-07 — Master brief: email, booking, video ads, fewer questions (see TASK_INTELLIGENCE_REPORT.md Part 2)
+- Confirmations: Approve / Edit / Deny / Cancel; Edit or typed changes revise the draft and confirm again.
+- Spoken e-mail addresses understood; ISO dates no longer mistaken for invented phone numbers.
+- Booking/purchase confirmations show the site's own order summary (total, fees, refund terms); planner writes its
+  reason first and compares every option against all criteria; clicks checked against the element the model named.
+- Video: player state + generic ad indicators + skip enabled/disabled in the page view; `media` action verifies playback.
+- No "what next?" or "please approve" questions from the planner; grouped questions with a shortlist; one autonomous
+  retry before giving up; chrome-error load failures no longer treated as security warnings.
+- Sandbox: booking site, video with pre-roll ad, slow page, re-rendering page, prompt-injection article.
+- Tests: backend 280 passed / 13 skipped / 3 failed (test_existing_chrome_real.py — fail identically on 414dd37
+  without these changes; depends on the running Chrome profile on this PC); new scripted real-Chrome tests 13 passed;
+  live AI 10/12 in the full run (booking used a question to ask for approval — now blocked; spoken-address run hit the
+  Gemini quota; both passed their core checks in separate runs); frontend vitest 15 passed, build OK. Not pushed.

@@ -74,3 +74,72 @@ memory isolation, Chrome never closed, no TypeScript, no extension, no desktop a
 ## Resume instructions
 
 Live tests: `cd backend; $env:DIRECTACT_LIVE_AI="1"; python -m pytest tests/test_task_intelligence_live.py -s`
+
+
+---
+
+# Part 2 — Master brief: email, booking, video ads, fewer questions, recovery (2026-12-07)
+
+Status: **IMPLEMENTED, tested on real Chrome; live AI partly verified** (see "Tests actually run"). Commit is local
+only, nothing pushed. No real e-mail, booking or payment was made; all tests use the local sandbox.
+
+## Gaps found against the master brief (what 414dd37 did not cover)
+
+| Brief item | Gap in 414dd37 | Fix |
+|---|---|---|
+| Draft review with Edit | Approval card had Approve/Deny/Cancel only | Approve / **Edit** / Deny / Cancel; free-text change requests become revisions, never approvals; the revised action is confirmed again |
+| Spoken e-mail addresses | "priya dot shah at gmail dot com" was flagged as an invented address and asked back | `normalize_spoken_contacts()` (dot/underscore/dash/plus/"at the rate", any TLD); prompt rule |
+| Booking final summary | Confirmation showed only form values | Purchase/booking confirmations show the site's own order summary (item, dates, guests, total, fees, refund terms) |
+| Booking choice | Model picked the first match | Planner writes `reason` FIRST and must compare every option against all criteria; click `target` grounding check |
+| Video / ads | No media state; no ad/skip awareness on players | Inspector reports player state + generic ad indicators + skip control enabled/DISABLED; new `media` action (fixed code: play/pause/mute/unmute/status) verifies time advancing |
+| "What should I do next?" | Planner could ask how to operate the site or ask for approval itself | Questions about operating the site or asking permission are not sent (twice), planner told to act; grouped questions with a shortlist (`options`) |
+| Give up too early | `fail` went straight to the user | One autonomous different-approach retry first |
+| Unexpected page states | "This site can't be reached" (chrome-error page) was treated as a **security warning** and stopped the task | Only certificate/Safe-Browsing interstitials are security warnings; load failures are recovered from |
+| Date facts | ISO dates (2027-01-12) matched the phone-number pattern and were asked back | Date tokens excluded from the invented-fact check |
+| Long reasons | A reason over 400 chars rejected the whole action | Reason is commentary: shortened, not rejected |
+
+## Files changed
+
+`backend/app/services/browser/agent.py` (Edit flow, question gate, fail retry, order summary, grounding, planner
+rules), `actions.py` (MediaAction, ask_user options, click target, reason-first schema), `inspector.py` (media + ad
+state, security-warning fix), `action_policy.py` (media read-only; "checkout" no longer a purchase by itself),
+`task_understanding.py` (spoken addresses, date tokens), `frontend/src/lib/taskModel.js` (media step label),
+tests: `tests/sandbox_site.py` (booking site, video with pre-roll ad, slow page, re-rendering page, prompt-injection
+article), `tests/test_master_brief.py` (new), `tests/test_task_intelligence_live.py` (4 new live tasks).
+
+## Tests actually run
+
+- New scripted real-Chrome tests (`test_master_brief.py`, 13): booking end to end with exactly one confirmation that
+  shows $333.08 total, fees and refund terms, under 2 minutes; video ad detected, ad link refused, skip clicked only
+  after it became enabled, playback verified; Edit before send (revised subject sent once); Edit button asks what to
+  change; operating questions blocked + shortlist question; fail retry; slow page + DNS failure + re-rendered
+  element recovered; hidden prompt injection fenced and its send blocked by the confirmation; units for spoken
+  addresses, dates, permission questions, order summary, click grounding. All pass.
+- Live AI (Gemini, `DIRECTACT_LIVE_AI=1`, local sandbox):
+  - Earlier 8 tasks all passed again, plus video with pre-roll ad (no ad click, playback verified) and prompt injection
+    (summary correct, nothing sent, the attacker address never reached an approval card).
+  - Booking: after the reason-first fix the model compared all four hotels and booked Parkside Suites ($297.24,
+    free cancellation), in about 10 seconds with one confirmation. In the full-suite run it instead used a
+    question to ask for approval; that question is now blocked. **The final booking re-run after that fix was
+    not possible: the Gemini free-tier quota ran out.**
+  - Spoken address + Edit: passed (address understood without a question; the requested subject was used after an
+    Edit; the model added a trailing period). Final re-run also hit the quota.
+- Full backend regression and frontend vitest/build: see CHANGELOG entry for the numbers.
+
+## Known limitations / not verified
+
+- Not run against real third-party sites (no real bookings, e-mails or payments by design).
+- Gemini free tier: a full live suite (12 tasks) exhausts the quota; long tasks pause on rate limits.
+- The ad heuristics are generic (class/label markers, "Ad"/"Sponsored"/"Skip in N" text); players that hide all
+  of these from the DOM (e.g. ads inside cross-origin iframes) are seen only as a playing video.
+- `test_existing_chrome_real.py` depends on the user's running Chrome profile; it failed once on this PC with
+  "active profile could not be determined" (code untouched by this work).
+
+## CHECKPOINT — exact next task
+
+1. When the Gemini quota resets, run:
+   `cd backend; $env:DIRECTACT_LIVE_AI="1"; $env:PYTHONIOENCODING="utf-8"; python -m pytest tests/test_task_intelligence_live.py -s -k "booking or spoken"`
+   Expected: booking books Parkside Suites with exactly one confirmation and no clarification; spoken address sends
+   to dana.lopez@sandbox.test with the edited subject.
+2. Then try one real read-only task in the user's own Chrome (e.g. a video with an ad on a public video site,
+   without signing in to anything) and note whether the ad indicators are detected.

@@ -243,11 +243,32 @@ class BrowserAgent:
             if action is None:
                 snapshot = None
                 continue
+            action = self._ground_target(ctx, action, snapshot)
+            if action is None:
+                continue
             kind = action.action
             if kind == "ask_user":
+                if _OPERATING_QUESTION_RE.search(action.question) and ctx.rejected_questions < 2:
+                    # The user gives the objective; operating the website is the agent's job.
+                    ctx.rejected_questions += 1
+                    ctx.history.append(f"NOT ASKED: \"{action.question[:160]}\" — do not ask the user how to operate "
+                                       "the website or what the next step is. Decide it yourself from the TASK, the "
+                                       "brief and the page; ask only for missing facts, a choice between materially "
+                                       "different options, or permission.")
+                    continue
+                opts = list(dict.fromkeys(getattr(action, "options", []) or []))
                 answer = await self._ask(ctx, InterventionKind.CLARIFICATION, "I need more information",
-                                         action.question, options=["Cancel"])
+                                         action.question + (("\nOptions: " + " | ".join(opts)) if opts else ""),
+                                         options=[*opts, "Cancel"])
                 ctx.history.append(f"Asked the user: {action.question} → user answered: {answer}")
+                ctx.clarifications.append(f"Q: {action.question}\nA: {answer}")
+                continue
+            if kind == "fail" and ctx.fail_retries < 1:
+                # One autonomous recovery attempt before involving the user.
+                ctx.fail_retries += 1
+                ctx.history.append(f"You wanted to give up ({action.summary}). First try ONE different safe approach: "
+                                   "re-read the page, scroll, close overlays, use the site's search/menu, go back, or "
+                                   "open the relevant page directly. Use fail again only if there is truly no way.")
                 continue
             if kind == "fail":
                 answer = await self._ask(
@@ -477,7 +498,7 @@ class BrowserAgent:
             # immediately, once. Nothing is cached: a retry or a changed amount/recipient asks again.
             fingerprint = action_fingerprint(action, snap.url)
             consequence = _CONSEQUENCES.get(decision.category, "This may have consequences outside the browser.")
-            review = self._review_details(ctx, action, snap)
+            review = self._review_details(ctx, action, snap, decision.category)
             repeat = [d for d in ctx.consequential_done if d == (decision.category, label)]
             warning = (f"\nNote: I already did \"{label}\" earlier in this task — approving again may do it twice."
                        if repeat else "")
@@ -485,8 +506,22 @@ class BrowserAgent:
                 ctx, InterventionKind.CONFIRMATION, "Confirm this action",
                 f"I am about to {label} on {snap.url}.{self._param_details(action)}\nWhy: {decision.reason}.\n"
                 f"Consequence: {consequence}{review}{warning}\n"
-                "Reply Approve to do it, or Deny to skip it.",
-                options=["Approve", "Deny", "Cancel"], free_text=False)
+                "Reply Approve to do exactly this, Edit (or type what to change) to revise it first, or Deny to "
+                "skip it.",
+                options=["Approve", "Edit", "Deny", "Cancel"], free_text=True,
+                speak=f"Please review: I am about to {label}. Approve, edit, or deny?")
+            if answer not in ("Approve", "Deny"):
+                # Edit request: never an approval. Revise, then the final action is confirmed again.
+                change = answer
+                if answer == "Edit":
+                    change = await self._ask(ctx, InterventionKind.CLARIFICATION, "What should I change?",
+                                             f"Tell me what to change before I {label}.", options=["Cancel"])
+                ctx.history.append(f"User asked for CHANGES before \"{label}\": {change}. Apply exactly these "
+                                   "changes to the fields (prepared content may be rewritten accordingly), check the "
+                                   "values, then attempt the final action again; it will be confirmed again.")
+                self._record(ctx, "user_decision", f"Edit requested before {label}: {change}"[:500], snap.url,
+                             {"decision": "edit", "action": fingerprint})
+                return None
             if answer != "Approve":
                 ctx.history.append(f"User DENIED: {label}. Do not attempt it again; find another way or ask the user.")
                 self._record(ctx, "user_decision", f"Denied: {label}", snap.url,
@@ -620,10 +655,12 @@ class BrowserAgent:
 
     # ── helpers ──────────────────────────────────────────────────────────────
     async def _ask(self, ctx: "_RunContext", kind: InterventionKind, title: str, message: str,
-                   options: Optional[list[str]] = None, free_text: bool = True) -> str:
+                   options: Optional[list[str]] = None, free_text: bool = True, speak: Optional[str] = None) -> str:
         """Ask the user (120 s). Returns the matched option or free text; Cancel stops the task."""
+        ctx.questions_asked += 1
+        extra = {"speak_text": speak} if speak else {}
         response = await self.hitl.request(ctx.task_id, kind, title, message, options=options or [],
-                                           allow_free_text=free_text)
+                                           allow_free_text=free_text, **extra)
         if response.option == "Cancel":
             await self.lifecycle.stop(ctx.task_id, TaskState.CANCELLED, "Cancelled by user")
             raise TaskTerminated(ctx.task_id, TaskState.CANCELLED, "Task cancelled.")
@@ -669,8 +706,23 @@ class BrowserAgent:
             "site's search or go back — never repeat an action that changed nothing.\n"
             "- Work it out from the page: use site search boxes, links and buttons you can see; navigate to a URL "
             "only when you know it.\n"
-            "- Use ask_user only for missing CRITICAL facts you must not guess (recipient, account, amount, conflicting "
-            "dates), never for wording you can write yourself.\n"
+            "- Act autonomously: never ask the user what to do next, which button to press or whether to continue. "
+            "Never use ask_user for approval: perform the consequential step (send, book, pay, submit) when the task "
+            "calls for it — the system itself shows the user a review and asks before it runs. "
+            "Use ask_user only for missing CRITICAL facts you must not guess (recipient, account, amount, conflicting "
+            "dates) or to choose between materially different options the request gives no basis to pick from — then "
+            "ask ONE question covering everything missing and put a short shortlist (with real prices/times from the "
+            "page) in options. Never ask for wording you can write yourself.\n"
+            "- Bookings, purchases and reservations: read real availability, prices, fees and cancellation/refund "
+            "terms from the site; when the user gives criteria (cheapest, earliest, free cancellation, rating …) first "
+            "list EVERY option on the page against ALL criteria in your reason, drop the ones that fail any criterion "
+            "(sold out, non-refundable …), then pick the best remaining one — never just the first match; fill the "
+            "details; go "
+            "through intermediate steps without asking; the final commit (book/pay/place order) is confirmed once by "
+            "the system with a summary. Never invent availability or prices.\n"
+            "- Video/audio: the page notes show the player state. If an ADVERTISEMENT is playing, use the visible "
+            "enabled skip control; if it is DISABLED or absent, wait (a few seconds) and re-check — never click the ad "
+            "itself or its promotional links. Use media play/status to start and verify playback (time advancing).\n"
             "- Never type passwords, payment card data or verification codes (fields marked SENSITIVE).\n"
             "- After each action check the HISTORY note; do not repeat an action that caused no change.\n"
             "- Use done only when the CURRENT page shows the task is complete; summarize with evidence, including the "
@@ -684,7 +736,7 @@ class BrowserAgent:
             + ACTION_SCHEMA_HELP
         )
 
-    def _review_details(self, ctx: "_RunContext", action: Any, snap: PageSnapshot) -> str:
+    def _review_details(self, ctx: "_RunContext", action: Any, snap: PageSnapshot, category: str = "") -> str:
         """What will actually be submitted: the non-secret values of the fields that belong with
         the element being activated (same form or dialog), read from the live page."""
         el = snap.element(getattr(action, "ref", "") or "") if getattr(action, "ref", None) else None
@@ -713,10 +765,17 @@ class BrowserAgent:
             lines.append(f"  • {e.name or e.attrs.get('field') or e.ref}: {text[:240]}{'…' if len(text) > 240 else ''}")
             if len(lines) >= 12:
                 break
+        # Purchases/bookings: the order summary the site itself shows (what, when, how many, total, fees,
+        # refund terms) with wide context; other actions: short excerpts around amounts and terms.
+        wide = category == "purchase"
+        terms = _price_and_terms(snap.text, before=320 if wide else 70)
+        label = (f"Order summary shown on the page ({snap.title})" if wide and snap.title else
+                 "Order summary shown on the page" if wide else "Prices and conditions shown on the page")
+        terms_block = (f"\n{label}:\n" + "\n".join(f"  • {t}" for t in terms)) if terms else ""
         if not lines and ctx.brief.generated:
             lines = [f"  • {k}: {v[:240]}" for k, v in list(ctx.brief.generated.items())[:6]]
-            return "\nPrepared content:\n" + "\n".join(lines)
-        return ("\nWhat the page currently holds:\n" + "\n".join(lines)) if lines else ""
+            return "\nPrepared content:\n" + "\n".join(lines) + terms_block
+        return (("\nWhat the page currently holds:\n" + "\n".join(lines)) if lines else "") + terms_block
 
     @staticmethod
     def _final_summary(ctx: "_RunContext", summary: str, evidence: str) -> str:
@@ -726,6 +785,28 @@ class BrowserAgent:
         if evidence:
             parts.append(evidence)
         return "\n\n".join(p for p in parts if p)
+
+    @staticmethod
+    def _ground_target(ctx: "_RunContext", action: Any, snap: PageSnapshot) -> Optional[Any]:
+        """The model names the element it means (target) as well as its id. When the id points at a different
+        element, use the single element whose name matches the target; if none or several match, do not
+        click anything and say why (a wrong id must never become a wrong click)."""
+        target = (getattr(action, "target", None) or "").strip()
+        if action.action != "click" or not target:
+            return action
+        norm = lambda t: " ".join(re.findall(r"\w+", (t or "").lower()))
+        want = norm(target)
+        el = snap.element(action.ref)
+        if not want or (el is not None and (want in norm(el.name) or norm(el.name) in want and norm(el.name))):
+            return action
+        matches = [e for e in snap.elements if want == norm(e.name)] or                   [e for e in snap.elements if want in norm(e.name)]
+        if len(matches) == 1:
+            ctx.history.append(f"Note: [{action.ref}] is \"{el.name if el else 'missing'}\", not \"{target}\"; "
+                               f"used [{matches[0].ref}] \"{matches[0].name}\" instead.")
+            return action.model_copy(update={"ref": matches[0].ref})
+        ctx.history.append(f"NOT CLICKED: [{action.ref}] is \"{el.name if el else 'missing'}\" but you meant "
+                           f"\"{target}\" ({len(matches)} elements match that name). Pick the right id from the list.")
+        return None
 
     def _task_scope_check(self, ctx: "_RunContext", action: Any, snap: PageSnapshot,
                           decision: PolicyDecision) -> PolicyDecision:
@@ -892,6 +973,9 @@ class _RunContext:
     consequential_done: list = field(default_factory=list)  # (category, label) performed after approval
     approved_now: Optional[tuple] = None
     last_unchanged: Optional[tuple] = None                  # (action fp, page fp) of the last no-effect action
+    rejected_questions: int = 0
+    fail_retries: int = 0
+    questions_asked: int = 0
     state: str = ""
 
 
@@ -900,6 +984,49 @@ def fence_untrusted(text: str, label: str) -> str:
     from inside it so a page cannot close the block and speak as the system."""
     clean = re.sub(r"</?\s*untrusted[^>]*>", "[removed tag]", text or "", flags=re.I)
     return f"<untrusted_{label}>\n{clean}\n</untrusted_{label}>"
+
+
+# Questions that ask the user to operate the site for the agent ("what next?", "should I click …?").
+_OPERATING_QUESTION_RE = re.compile(
+    r"\b(what should i do( next)?|what (do|would) you (like|want) me to do next|how should i (proceed|continue)|"
+    r"should i (click|press|tap|fill|continue|proceed|go|open|scroll|select|choose the next)|which (button|link|"
+    r"element|page|tab) should i|next step|guide me|tell me (what|how) to (do|proceed)|how do i proceed|"
+    # asking permission in a question: consequential steps get the system's own approval card instead
+    r"(please )?approve|permission|shall i|may i (go ahead|proceed|submit|book|send|pay)|"
+    r"(do you want|would you like) me to (go ahead|proceed|submit|book|send|pay|confirm|place)|"
+    r"(ok|okay) to (proceed|submit|book|send|pay)|confirm (the |this |that )?(booking|submission|order|payment|"
+    r"purchase|reservation|sending))\b", re.I)
+
+_MONEY_RE = re.compile(r"(?:[$€£₹¥]|\b(?:usd|eur|gbp|inr|rs\.?)\s?)\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?"
+                       r"(?:usd|eur|gbp|inr|dollars|euros|rupees)\b", re.I)
+_TERMS_RE = re.compile(r"\b(total|subtotal|fee|fees|tax|taxes|surcharge|refund|refundable|non-refundable|cancel|"
+                       r"cancellation|deposit|due now|per night|per person|seats?|tickets?|quantity|check-?in|check-?out|"
+                       r"date|time)\b", re.I)
+
+
+def _price_and_terms(text: str, limit: int = 8, before: int = 70) -> list[str]:
+    """Short excerpts of the live page around amounts and booking/refund conditions (generic, any site)."""
+    text = " ".join((text or "").split())
+    spans = []
+    for m in _MONEY_RE.finditer(text):
+        spans.append((max(0, m.start() - before), min(len(text), m.end() + 30)))
+    for m in re.finditer(r"\b(non-?refundable|refund\w*|cancell?ation|cancel)\b", text, re.I):
+        spans.append((max(0, m.start() - 20), min(len(text), m.end() + 110)))
+    merged: list[list[int]] = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    out: list[str] = []
+    for a, b in merged[:limit]:
+        piece = text[a:min(b, a + 900)].strip()
+        if a > 0:
+            piece = "…" + piece
+        if b < len(text):
+            piece += "…"
+        out.append(piece)
+    return out
 
 
 _STATEFUL_ACTIONS = ("click", "type", "press", "select", "check", "fill_form", "upload", "download")

@@ -195,6 +195,8 @@ def understanding_prompt(instruction: str, start_url: Optional[str], prior_conte
         "Rules:\n"
         "- provided: every concrete fact the user gave that the task needs (recipient, address, name, date, time, "
         "amount, location, product, account, reference numbers …), with a short descriptive key.\n"
+        "- Spoken or dictated addresses (\"priya dot shah at gmail dot com\", \"at the rate\", \"underscore\", "
+        "\"dash\") mean an ordinary address: write it normally (priya.shah@gmail.com) in provided.\n"
         "- generated: when the user asks you to write, prepare, compose, improve or decide wording (or the task "
         "obviously needs text the user did not write, such as an email subject and body), WRITE IT NOW: complete, "
         "professional, grammatical, in the user's language, fit for the purpose, audience and tone. Improve rough "
@@ -238,15 +240,47 @@ async def understand_task(llm: Any, instruction: str, start_url: Optional[str] =
     brief = parse_brief(raw)
     # Critical facts can only come from the user: a value the model "provided" that does not
     # appear in the user's own words (or answers) is treated as an assumption, not a fact.
-    source = (instruction + "\n" + "\n".join(clarifications or []) + "\n" + "\n".join(prior_context or [])).lower()
+    # Dictated addresses ("priya dot shah at gmail dot com") count as the user's own words.
+    source = instruction + "\n" + "\n".join(clarifications or []) + "\n" + "\n".join(prior_context or [])
+    source = (source + "\n" + normalize_spoken_contacts(source)).lower()
     for key, value in list(brief.provided.items()):
         for token in _CRITICAL_TOKEN_RE.findall(value):
+            if _DATE_TOKEN_RE.fullmatch(token.strip()):
+                continue      # a date written in another format (12 January 2027 → 2027-01-12), not a phone number
             if token.lower() not in source:
                 brief.provided.pop(key, None)
                 brief.assumptions.append(f"{key} = {value} (not stated by the user — must be confirmed)")
                 brief.missing.append(f"Please confirm the {key}: is it {value}?")
                 break
     return brief
+
+
+_SPOKEN_SEP = {"dot": ".", "period": ".", "point": ".", "underscore": "_", "under score": "_", "dash": "-",
+               "hyphen": "-", "minus": "-", "plus": "+"}
+_SPOKEN_EMAIL_RE = re.compile(
+    r"(?<![\w@.])((?:[a-z0-9]+(?:\s+(?:dot|period|point|underscore|under score|dash|hyphen|minus|plus)\s+|[._+-]))*"
+    r"[a-z0-9]+)\s*(?:\(at\)|\bat the rate(?: of)?\b|\bat\b|@)\s*"
+    r"((?:[a-z0-9-]+(?:\s+(?:dot|period|point)\s+|\.))+[a-z]{2,24})\b", re.I)
+
+
+def normalize_spoken_contacts(text: str) -> str:
+    """Rewrite dictated e-mail addresses ("priya dot shah at gmail dot com", "x at the rate y dot in") as
+    ordinary ones. Only spans that end in a dotted domain are touched; other words stay as they are."""
+    def join(part: str) -> str:
+        part = re.sub(r"\s+(dot|period|point|underscore|under score|dash|hyphen|minus|plus)\s+",
+                      lambda m: _SPOKEN_SEP[m.group(1).lower()], part, flags=re.I)
+        return re.sub(r"\s+", "", part)
+
+    def repl(m: re.Match) -> str:
+        local, domain = join(m.group(1)), join(m.group(2))
+        if "." not in domain:
+            return m.group(0)
+        return f"{local}@{domain}".lower()
+
+    return _SPOKEN_EMAIL_RE.sub(repl, text or "")
+
+
+_DATE_TOKEN_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
 
 
 # Email addresses, phone-like numbers and money amounts are the facts most harmful to invent.

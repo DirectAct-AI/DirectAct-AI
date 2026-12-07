@@ -49,7 +49,7 @@ class PolicyDecision:
 _CONSEQUENTIAL = [
     ("send", r"\b(send|send now|reply|reply all|forward|submit message)\b"),
     ("publish", r"\b(post|publish|tweet|share|upload|go live|comment)\b"),
-    ("purchase", r"\b(buy|buy now|purchase|place (your )?order|order now|checkout|check out|proceed to (pay|checkout)|add payment|pay|pay now|payment|donate|subscribe|start (free )?trial|book now|confirm booking|reserve)\b"),
+    ("purchase", r"\b(buy|buy now|purchase|place (your )?order|order now|proceed to pay(ment)?|add payment|pay|pay now|payment|donate|subscribe|start (free )?trial|book now|confirm booking|reserve)\b"),
     ("delete", r"\b(delete|remove|discard|trash|erase|empty (trash|bin)|unsubscribe|cancel (my )?(order|subscription|booking|account))\b"),
     ("money", r"\b(transfer|withdraw|send money|request money)\b"),
     ("account", r"\b(change|update|reset) (password|email|phone|security|2fa|two.factor)\b|\b(deactivate|close|delete) (account|profile)\b|\b(sign|log) ?out\b|\blogout\b"),
@@ -110,7 +110,7 @@ def classify_action(action: Any, snapshot: PageSnapshot, focus_ref: Optional[str
             if net.level == NetLevel.CONFIRM:
                 return PolicyDecision(PolicyLevel.CONFIRM, f"{net.reason} — opening it needs your approval",
                                       "internal-network")
-    if kind in ("read", "scroll", "wait", "switch_tab", "go_back", "ask_user", "done", "fail"):
+    if kind in ("read", "scroll", "wait", "media", "switch_tab", "go_back", "ask_user", "done", "fail"):
         return PolicyDecision(PolicyLevel.ALLOW, "read-only or control action")
 
     if kind in ("navigate", "new_tab"):
