@@ -13,6 +13,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",          // Motion animates via inline style attributes
   "img-src 'self' data: blob:",                 // no remote images (blocks pixel/URL exfiltration)
   "font-src 'self'",
+  "media-src 'self' blob:",                     // AI voice audio, played from blob: URLs
   "connect-src 'self' ws: wss:",
   "frame-src 'self' blob:",                     // PDF preview of the user's own downloaded files
   "object-src 'none'",

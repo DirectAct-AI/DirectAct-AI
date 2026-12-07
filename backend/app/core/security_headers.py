@@ -6,7 +6,7 @@ API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-act
 # Pages of the React app when the backend serves the built frontend (same policy as the build's meta tag,
 # plus frame-ancestors, which only works as a header).
 SPA_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-           "font-src 'self'; connect-src 'self' ws: wss:; frame-src 'self' blob:; object-src 'none'; "
+           "font-src 'self'; media-src 'self' blob:; connect-src 'self' ws: wss:; frame-src 'self' blob:; object-src 'none'; "
            "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 # Swagger UI (/docs, /redoc) loads its assets from a CDN; it gets a narrower but working policy.
 DOCS_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "

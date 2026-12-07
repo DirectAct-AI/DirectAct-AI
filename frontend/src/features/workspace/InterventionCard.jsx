@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  AlertTriangle, AppWindow, HelpCircle, KeyRound, Mic, MicOff, Send, ShieldAlert, ShieldCheck, Square, Volume2, VolumeX, Bot,
+  AlertTriangle, AppWindow, HelpCircle, KeyRound, Mic, MicOff, Send, ShieldAlert, ShieldCheck, Square, Bot,
 } from 'lucide-react';
 import { secondsRemaining, formatClock } from '../../lib/countdown.js';
 import { interventionMeta } from '../../lib/taskModel.js';
-import {
-  createRecognizer, isSpeechRecognitionSupported, isSpeechSynthesisSupported, speak, stopSpeaking,
-} from '../../lib/voice.js';
+import { createRecognizer, isSpeechRecognitionSupported } from '../../lib/voice.js';
+import { play as playVoice, stop as stopVoice, useSpeech, isCurrent } from '../../lib/speech.js';
+import { SpeakerButton } from './SpeakerButton.jsx';
 import { sendReply, sendCancelTask } from '../../lib/socket.js';
-import { useApp } from '../../store/app.js';
 import { cx } from '../../lib/format.js';
 
 const GROUP_ICON = {
@@ -22,11 +21,9 @@ const GROUP_ICON = {
  * quick replies, text + voice reply, spoken prompt and the server's 120 s deadline.
  */
 export function InterventionCard({ item }) {
-  const voiceEnabled = useApp((s) => s.voiceEnabled);
-  const setVoiceEnabled = useApp((s) => s.setVoiceEnabled);
+  const announce = useSpeech((s) => s.prefs.enabled && s.prefs.auto_announce);
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
   const [note, setNote] = useState(null);
   const [left, setLeft] = useState(() => secondsRemaining(item.created_at, item.deadline_at));
   const rec = useRef(null);
@@ -34,24 +31,28 @@ export function InterventionCard({ item }) {
   const meta = interventionMeta(item.kind);
   const Icon = GROUP_ICON[meta.group] ?? HelpCircle;
 
+  const speakKey = `iv:${item.intervention_id}`;
+  const spoken = item.speak_text || item.message;
+
+  // Automatic announcement (Settings → Voice → "Announce requests"): the same words as the card, in AI voice.
+  // If the browser refuses to start audio without a click, the speaker shows "Play voice" instead.
   useEffect(() => {
-    if (!voiceEnabled || spokenFor.current === item.intervention_id) return;
+    if (!announce || spokenFor.current === item.intervention_id) return;
     spokenFor.current = item.intervention_id;
-    const ok = speak(item.speak_text || item.message, undefined, { onStart: () => setSpeaking(true), onEnd: () => setSpeaking(false) });
-    if (!ok) setNote('Voice playback isn’t available in this browser — the request is shown here.');
-  }, [item.intervention_id, item.speak_text, item.message, voiceEnabled]);
+    playVoice({ key: speakKey, source: 'intervention', id: item.intervention_id, text: spoken });
+  }, [item.intervention_id, announce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const id = setInterval(() => setLeft(secondsRemaining(item.created_at, item.deadline_at)), 500);
     return () => clearInterval(id);
   }, [item.created_at, item.deadline_at]);
 
-  useEffect(() => () => { rec.current?.stop(); stopSpeaking(); }, []);
+  useEffect(() => () => { rec.current?.stop(); if (isCurrent(speakKey)) stopVoice(); }, [speakKey]);
 
   const send = (value, channel) => {
     const reply = value.trim();
     if (!reply || item.sending) return;
-    stopSpeaking();
+    if (isCurrent(speakKey)) stopVoice();
     sendReply(item.intervention_id, item.task_id, reply, channel);
     setText('');
   };
@@ -59,7 +60,7 @@ export function InterventionCard({ item }) {
   const listen = () => {
     if (listening) { rec.current?.stop(); return; }
     setNote(null);
-    stopSpeaking();
+    if (isCurrent(speakKey)) stopVoice();
     const r = createRecognizer(
       (t) => {
         const option = item.options.find((o) => o.toLowerCase() === t.toLowerCase());
@@ -107,18 +108,11 @@ export function InterventionCard({ item }) {
               title="When this reaches zero only this task stops — Chrome stays open" aria-label={`${left} seconds left to reply`}>
               {formatClock(left)}
             </span>
-            {isSpeechSynthesisSupported() && (
-              <button onClick={() => { if (voiceEnabled) stopSpeaking(); setVoiceEnabled(!voiceEnabled); }}
-                className="grid size-9 place-items-center rounded-full text-muted hover:bg-raised hover:text-text"
-                aria-label={voiceEnabled ? 'Mute spoken requests' : 'Read requests aloud'} title={voiceEnabled ? 'Mute spoken requests' : 'Read requests aloud'}>
-                {voiceEnabled ? <Volume2 size={17} className={speaking ? 'text-ember' : ''} /> : <VolumeX size={17} />}
-              </button>
-            )}
           </div>
         </div>
 
         <p id={`ivm-${item.intervention_id}`} className="intervention-message mt-3 whitespace-pre-line text-[15px] leading-relaxed text-text/90">{item.message}</p>
-        {speaking && <p className="mt-1.5 text-xs text-ember">Reading this aloud…</p>}
+        <div className="mt-1.5 -ml-2"><SpeakerButton speakKey={speakKey} source="intervention" id={item.intervention_id} text={spoken} /></div>
 
         {quick.length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2">

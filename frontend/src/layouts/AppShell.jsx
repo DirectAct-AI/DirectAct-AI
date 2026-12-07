@@ -13,6 +13,7 @@ import { useAuth } from '../store/auth.js';
 import { useBrowser } from '../store/browser.js';
 import { sessionsApi, errorMessage } from '../lib/api.js';
 import { useSessionSocket } from '../lib/socket.js';
+import { loadVoicePrefs } from '../lib/speech.js';
 import { cx, initials, relativeTime } from '../lib/format.js';
 
 export const NAV = [
@@ -39,6 +40,7 @@ export default function AppShell() {
 
   useEffect(() => {
     sessionsApi.list().then(setSessions).catch((e) => { setSessions([]); toast(errorMessage(e), 'bad'); });
+    loadVoicePrefs();
   }, [setSessions]);
 
   useEffect(() => {

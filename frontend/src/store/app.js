@@ -5,7 +5,6 @@
 import { create } from 'zustand';
 import { applyStepEvent, TERMINAL_STATES } from '../lib/taskModel.js';
 import { cleanAssistantText } from '../lib/format.js';
-import { loadVoicePreference, saveVoicePreference } from '../lib/voice.js';
 
 const THEME_KEY = 'directact_theme';
 const SESSION_KEY = 'directact_active_session';
@@ -36,7 +35,6 @@ export const useApp = create((set) => ({
   viewportHistory: [],
 
   // Preferences / UI
-  voiceEnabled: loadVoicePreference(),
   themePref: readLocal(THEME_KEY, 'system'),
   composerDraft: '',
   livePanelOpen: false,
@@ -128,7 +126,6 @@ export const useApp = create((set) => ({
   // ── misc ──
   setWsStatus: (wsStatus) => set({ wsStatus }),
   setLlm: (provider, ready) => set({ llm: { provider, ready } }),
-  setVoiceEnabled: (v) => { saveVoicePreference(v); set({ voiceEnabled: v }); },
   setThemePref: (pref) => {
     writeLocal(THEME_KEY, pref);
     document.documentElement.dataset.theme = resolveTheme(pref);

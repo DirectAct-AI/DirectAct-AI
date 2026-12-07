@@ -7,8 +7,10 @@ import { confirmAction } from '../../components/ui/Confirm.jsx';
 import { toast } from '../../components/ui/Toast.jsx';
 import { useAuth } from '../../store/auth.js';
 import { useApp } from '../../store/app.js';
-import { memoryApi, errorMessage } from '../../lib/api.js';
-import { isSpeechRecognitionSupported, isSpeechSynthesisSupported, speak } from '../../lib/voice.js';
+import { memoryApi, errorMessage, http } from '../../lib/api.js';
+import { isSpeechRecognitionSupported } from '../../lib/voice.js';
+import { useSpeech, setVoicePrefs } from '../../lib/speech.js';
+import { SpeakerButton } from '../workspace/SpeakerButton.jsx';
 import { cx, initials, toDate } from '../../lib/format.js';
 
 function Section({ icon: Icon, title, children, desc }) {
@@ -36,7 +38,7 @@ function Toggle({ checked, onChange, label, id }) {
 export default function SettingsPage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { themePref, setThemePref, voiceEnabled, setVoiceEnabled, resetLive } = useApp();
+  const { themePref, setThemePref, resetLive } = useApp();
   const [days, setDays] = useState(90);
   const [busy, setBusy] = useState(false);
   useEffect(() => { document.title = 'Settings — Direct Act'; }, []);
@@ -99,23 +101,7 @@ export default function SettingsPage() {
           </div>
         </Section>
 
-        <Section icon={Volume2} title="Voice" desc="Voice runs in your browser (Web Speech API). Nothing is sent to extra services by Direct Act.">
-          <div className="flex items-center gap-4">
-            <div className="min-w-0 flex-1">
-              <label htmlFor="voice-out" className="font-medium">Read requests aloud</label>
-              <p className="text-[13px] text-muted">When a task needs you, Direct Act speaks the question.
-                {!isSpeechSynthesisSupported() && ' Not supported in this browser.'}</p>
-            </div>
-            <Toggle id="voice-out" label="Read requests aloud" checked={voiceEnabled} onChange={setVoiceEnabled} />
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
-            <Mic size={16} className="text-muted" />
-            <p className="min-w-0 flex-1 text-[13px] text-muted">
-              Voice input: {isSpeechRecognitionSupported() ? 'available — use the microphone in the composer or on a request.' : 'not supported in this browser (Chrome and Edge support it).'}
-            </p>
-            {isSpeechSynthesisSupported() && <Button size="sm" variant="ghost" onClick={() => speak('This is how Direct Act sounds when it needs you.')}>Test voice</Button>}
-          </div>
-        </Section>
+        <VoiceSettings />
 
         <Section icon={Database} title="Memory & privacy" desc="Direct Act remembers only the tasks you ask it to do, privately for your account. Passwords, card numbers and codes are never stored.">
           <div className="flex flex-wrap items-end gap-3">
@@ -141,5 +127,95 @@ export default function SettingsPage() {
         </button>
       </div>
     </div>
+  );
+}
+
+const SAMPLES = {
+  'en-IN': 'Hello. I am Direct Act. Your email is ready. Please review it once before I send it.',
+  'mr-IN': 'नमस्कार. मी डायरेक्ट ॲक्ट. तुमचा ईमेल तयार आहे. पाठवण्यापूर्वी कृपया एकदा तपासा.',
+  'hi-IN': 'नमस्ते. मैं डायरेक्ट ऐक्ट हूँ. आपका ईमेल तैयार है. भेजने से पहले कृपया एक बार जाँच लें.',
+};
+
+function VoiceSettings() {
+  const prefs = useSpeech((s) => s.prefs);
+  const [opts, setOpts] = useState(null);
+  const [sample, setSample] = useState('en-IN');
+  useEffect(() => { http.get('/voice/options').then((r) => setOpts(r.data)).catch(() => setOpts(false)); }, []);
+  const row = 'flex items-center gap-4 border-t border-line pt-4 mt-4 first:mt-0 first:border-0 first:pt-0';
+  const field = 'h-11 w-full rounded-ctl border border-line bg-bg px-3 text-sm outline-none focus:border-ember';
+  return (
+    <Section icon={Volume2} title="Voice"
+      desc="Direct Act speaks with an AI voice made on the Direct Act server. Every spoken message is also shown as text.">
+      <div className={row}>
+        <div className="min-w-0 flex-1">
+          <label htmlFor="voice-on" className="font-medium">Voice output</label>
+          <p className="text-[13px] text-muted">Speaker buttons on replies and requests. Turn off to mute Direct Act completely.</p>
+        </div>
+        <Toggle id="voice-on" label="Voice output" checked={prefs.enabled} onChange={(v) => setVoicePrefs({ enabled: v })} />
+      </div>
+      <div className={row}>
+        <div className="min-w-0 flex-1">
+          <label htmlFor="voice-announce" className="font-medium">Announce requests</label>
+          <p className="text-[13px] text-muted">When a task needs you (a question, sign-in, verification or a confirmation), Direct Act says it aloud.</p>
+        </div>
+        <Toggle id="voice-announce" label="Announce requests" checked={prefs.enabled && prefs.auto_announce}
+          onChange={(v) => setVoicePrefs({ auto_announce: v, ...(v ? { enabled: true } : {}) })} />
+      </div>
+      <div className="mt-4 grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="voice-name" className="mb-1.5 block text-sm font-medium">Voice</label>
+          <select id="voice-name" className={field} value={prefs.voice ?? ''} onChange={(e) => setVoicePrefs({ voice: e.target.value || null })}>
+            <option value="">Direct Act default{opts?.default_voice ? ` (${opts.default_voice})` : ''}</option>
+            {(opts?.voices ?? []).map((v) => <option key={v.id} value={v.id}>{v.id} — {v.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="voice-lang" className="mb-1.5 block text-sm font-medium">Language</label>
+          <select id="voice-lang" className={field} value={prefs.language} onChange={(e) => setVoicePrefs({ language: e.target.value })}>
+            {(opts?.languages ?? [{ id: 'auto', label: 'Match the message' }]).map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="voice-rate" className="mb-1.5 flex justify-between text-sm font-medium"><span>Speed</span><span className="text-muted">{prefs.rate.toFixed(2)}×</span></label>
+          <input id="voice-rate" type="range" min="0.75" max="1.5" step="0.05" value={prefs.rate}
+            onChange={(e) => setVoicePrefs({ rate: Number(e.target.value) }, { persist: false })}
+            onPointerUp={() => setVoicePrefs({})} onKeyUp={() => setVoicePrefs({})} className="w-full accent-[var(--ember)]" />
+        </div>
+        <div>
+          <label htmlFor="voice-vol" className="mb-1.5 flex justify-between text-sm font-medium"><span>Volume</span><span className="text-muted">{Math.round(prefs.volume * 100)}%</span></label>
+          <input id="voice-vol" type="range" min="0" max="1" step="0.05" value={prefs.volume}
+            onChange={(e) => setVoicePrefs({ volume: Number(e.target.value) }, { persist: false })}
+            onPointerUp={() => setVoicePrefs({})} onKeyUp={() => setVoicePrefs({})} className="w-full accent-[var(--ember)]" />
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+        <span className="text-sm font-medium">Try it:</span>
+        {Object.keys(SAMPLES).map((l) => (
+          <button key={l} onClick={() => setSample(l)} aria-pressed={sample === l}
+            className={cx('h-9 rounded-full border px-3 text-[13px]', sample === l ? 'border-ember bg-ember-soft text-ember' : 'border-line text-muted hover:text-text')}>
+            {{ 'en-IN': 'English', 'mr-IN': 'मराठी', 'hi-IN': 'हिन्दी' }[l]}
+          </button>
+        ))}
+        <SpeakerButton speakKey={`sample:${sample}`} source="text" text={SAMPLES[sample]} />
+      </div>
+      <div className={row}>
+        <div className="min-w-0 flex-1">
+          <label htmlFor="voice-fallback" className="font-medium">Use the browser’s voice if the AI voice is unavailable</label>
+          <p className="text-[13px] text-muted">Clearly labelled “Browser voice”. Click the speaker again later to retry the AI voice.</p>
+        </div>
+        <Toggle id="voice-fallback" label="Browser voice fallback" checked={prefs.browser_fallback} onChange={(v) => setVoicePrefs({ browser_fallback: v })} />
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+        <Mic size={16} className="text-muted" />
+        <p className="min-w-0 flex-1 text-[13px] text-muted">
+          Voice input: {isSpeechRecognitionSupported() ? 'available — use the microphone in the composer or on a request.' : 'not supported in this browser (Chrome and Edge support it).'}
+        </p>
+      </div>
+      <p className="mt-4 text-[12.5px] text-faint">
+        {opts === false && 'Voice settings could not be loaded from the server. '}
+        {opts && !opts.ai_voice_available && 'The AI voice is not configured on this server; the browser voice is used when allowed. '}
+        {opts?.privacy ?? 'When you play a message, its text is sent from the Direct Act server to Google’s Gemini API to create the audio. The audio is not saved.'}
+      </p>
+    </Section>
   );
 }

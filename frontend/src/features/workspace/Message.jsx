@@ -2,6 +2,7 @@ import { lazy, memo, Suspense } from 'react';
 import { motion } from 'motion/react';
 import { LogoMark } from '../../components/brand/Logo.jsx';
 import { cx, shortTime } from '../../lib/format.js';
+import { SpeakerButton } from './SpeakerButton.jsx';
 
 const Markdown = lazy(() => import('./Markdown.jsx'));
 
@@ -44,7 +45,12 @@ export const Message = memo(function Message({ msg, streaming }) {
           </Suspense>
           {streaming && <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-breathe rounded-sm bg-ember" aria-label="Writing" />}
         </div>
-        {!streaming && <p className="mt-1 text-[11px] text-faint">{shortTime(msg.created_at)}</p>}
+        {!streaming && (
+          <div className="mt-1 flex min-h-8 flex-wrap items-center gap-x-2 text-[11px] text-faint">
+            <span>{shortTime(msg.created_at)}</span>
+            {msg.content?.trim() && <SpeakerButton speakKey={`msg:${msg.id}`} source="message" id={msg.id} text={msg.content} />}
+          </div>
+        )}
       </div>
     </motion.div>
   );

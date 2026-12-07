@@ -10,7 +10,7 @@ import { sessionsApi, errorMessage } from '../../lib/api.js';
 import { sendChat, sendCancelTask } from '../../lib/socket.js';
 import { isActive, taskPhase } from '../../lib/taskModel.js';
 import { cx, relativeTime } from '../../lib/format.js';
-import { isSpeechSynthesisSupported, stopSpeaking } from '../../lib/voice.js';
+import { useSpeech, setVoicePrefs, stop as stopVoice } from '../../lib/speech.js';
 import { Message } from './Message.jsx';
 import { Composer } from './Composer.jsx';
 import { InterventionCard } from './InterventionCard.jsx';
@@ -46,8 +46,7 @@ export default function Workspace() {
   const tasksMap = useApp((s) => s.tasks);
   const taskOrder = useApp((s) => s.taskOrder);
   const wsStatus = useApp((s) => s.wsStatus);
-  const voiceEnabled = useApp((s) => s.voiceEnabled);
-  const setVoiceEnabled = useApp((s) => s.setVoiceEnabled);
+  const announce = useSpeech((s) => s.prefs.enabled && s.prefs.auto_announce);
   const livePanelOpen = useApp((s) => s.livePanelOpen);
   const setLivePanelOpen = useApp((s) => s.setLivePanelOpen);
   const browserStatus = useBrowser((s) => s.status);
@@ -144,12 +143,10 @@ export default function Workspace() {
           {!phase && (
             <IconButton label="Live view" className="xl:hidden" onClick={() => setLivePanelOpen(true)}><Activity size={19} /></IconButton>
           )}
-          {isSpeechSynthesisSupported() && (
-            <IconButton label={voiceEnabled ? 'Voice replies on — mute' : 'Voice replies off — unmute'}
-              onClick={() => { if (voiceEnabled) stopSpeaking(); setVoiceEnabled(!voiceEnabled); }}>
-              {voiceEnabled ? <Volume2 size={19} /> : <VolumeX size={19} />}
-            </IconButton>
-          )}
+          <IconButton label={announce ? 'Spoken announcements on — mute' : 'Spoken announcements off — turn on'}
+            onClick={() => { if (announce) { stopVoice(); setVoicePrefs({ auto_announce: false }); } else setVoicePrefs({ auto_announce: true, enabled: true }); }}>
+            {announce ? <Volume2 size={19} /> : <VolumeX size={19} />}
+          </IconButton>
         </header>
 
         <div ref={scroller} onScroll={(e) => {

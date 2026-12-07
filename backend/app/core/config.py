@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     gemini_api_keys: str = Field(default="")
     # Gemini model (GEMINI_MODEL in backend/.env). gemini-2.5-flash is retired for new keys.
     gemini_model: str = Field(default="gemini-3.5-flash-lite")
+    # AI voice (Gemini API speech generation, same GEMINI_API_KEY). Audio is made on the server only.
+    # The 3.8 TTS models are listed on the Gemini API free tier; with billing enabled they are paid per use.
+    tts_enabled: bool = Field(default=True)
+    tts_model: str = Field(default="gemini-3.8-flash-tts")
+    tts_fallback_model: str = Field(default="gemini-3.8-flash-lite-tts")
+    tts_voice: str = Field(default="Erinome")
     openai_api_key: str = Field(default="")
     openai_api_keys: str = Field(default="")
 
