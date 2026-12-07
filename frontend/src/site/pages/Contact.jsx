@@ -116,7 +116,7 @@ export default function Contact() {
                         Your message is saved on the Direct Act server for the project team. See the <Link to="/privacy" className="underline underline-offset-2 hover:text-muted">privacy policy</Link>.
                       </p>
                       <button type="submit" disabled={state === 'sending'}
-                        className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-[12px] bg-ember px-6 font-semibold text-on-ember transition-colors hover:bg-ember-strong disabled:opacity-60">
+                        className="s49-btn s49-btn-primary shrink-0">
                         {state === 'sending' ? 'Sending…' : <>Send message <Send size={16} aria-hidden="true" /></>}
                       </button>
                     </div>

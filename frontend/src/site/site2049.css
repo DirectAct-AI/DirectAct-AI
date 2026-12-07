@@ -1,0 +1,380 @@
+/*
+ * Direct Act public website: the "2049" design system.
+ *
+ * Scoped to .site-2049 (the public site shell) so the signed-in app keeps its own look.
+ * Brand stays the same: the ember chevron and the teal live node. 2049 adds an obsidian
+ * stage, an icy counter-light and a cinematic orange/cyan grade, used sparingly.
+ */
+
+/* ── Tokens ─────────────────────────────────────────────────────────────── */
+.site-2049 {
+  color-scheme: dark;
+
+  /* colour: obsidian foundations, glass surfaces, ember action, ice atmosphere */
+  --bg: #05070a;
+  --surface: rgb(15 19 27 / 0.78);
+  --raised: #121822;
+  --overlay: #141b26;
+  --line: rgb(150 172 204 / 0.13);
+  --line-strong: rgb(168 192 224 / 0.26);
+  --text: #eef2f7;
+  --muted: #a1abba;
+  --faint: #7c8798;
+  --ember: #ff5b1f;
+  --ember-strong: #ff7a45;
+  --ember-soft: rgb(255 91 31 / 0.13);
+  --on-ember: #0a0d12;
+  --signal: #2fd6c0;
+  --signal-soft: rgb(47 214 192 / 0.13);
+  --ice: #9fe7ff;
+  --ice-soft: rgb(159 231 255 / 0.1);
+  --amber: #f5b53d;
+  --amber-soft: rgb(245 181 61 / 0.13);
+  --danger: #ff6369;
+  --danger-soft: rgb(255 99 105 / 0.13);
+  --shadow: 0 30px 80px -30px rgb(0 0 0 / 0.85), 0 2px 10px rgb(0 0 0 / 0.35);
+
+  /* gradients */
+  --grad-ember: linear-gradient(100deg, #ff5b1f 0%, #ff8a4c 45%, #ffc48a 100%);
+  --grad-ice: linear-gradient(100deg, #9fe7ff 0%, #2fd6c0 100%);
+  --grad-hairline: linear-gradient(90deg, transparent, var(--line-strong) 20%, var(--line-strong) 80%, transparent);
+  --grad-glass: linear-gradient(180deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0.012) 40%, rgb(255 255 255 / 0));
+
+  /* type scale (fluid, never below 15px body) */
+  --fs-micro: 0.6875rem;
+  --fs-small: 0.875rem;
+  --fs-body: clamp(0.9375rem, 0.9rem + 0.12vw, 1rem);
+  --fs-lead: clamp(1.05rem, 0.98rem + 0.35vw, 1.25rem);
+  --fs-h3: clamp(1.15rem, 1.05rem + 0.4vw, 1.4rem);
+  --fs-h2: clamp(1.9rem, 1.3rem + 2.4vw, 3.4rem);
+  --fs-h1: clamp(2.5rem, 1.25rem + 5vw, 5.6rem);
+  --fs-mega: clamp(3.2rem, 0.9rem + 9.5vw, 10.5rem);
+
+  /* spacing, layout, radii */
+  --space-section: clamp(5rem, 3.5rem + 6vw, 9.5rem);
+  --space-block: clamp(2.5rem, 2rem + 2vw, 4rem);
+  --container: 1240px;
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 22px;
+  --radius-xl: 32px;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 160ms;
+  --dur-base: 320ms;
+  --dur-slow: 700ms;
+  --dur-cinematic: 1200ms;
+
+  /* layers */
+  --z-backdrop: -1;
+  --z-content: 1;
+  --z-nav: 50;
+  --z-menu: 45;
+  --z-grain: 70;
+  --z-intro: 100;
+
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ── Atmosphere: fixed lighting + film grain ────────────────────────────── */
+.site-atmos {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-backdrop);
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 620px at 82% -8%, rgb(159 231 255 / 0.07), transparent 62%),
+    radial-gradient(900px 600px at 6% 4%, rgb(255 91 31 / 0.07), transparent 60%),
+    radial-gradient(1200px 800px at 50% 115%, rgb(47 214 192 / 0.05), transparent 60%),
+    var(--bg);
+}
+.site-grain {
+  position: fixed;
+  inset: -50%;
+  z-index: var(--z-grain);
+  pointer-events: none;
+  opacity: 0.06;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: s49-grain 1.2s steps(6) infinite;
+}
+@keyframes s49-grain {
+  0% { transform: translate(0, 0); }
+  20% { transform: translate(-3%, 2%); }
+  40% { transform: translate(2%, -3%); }
+  60% { transform: translate(-2%, -1%); }
+  80% { transform: translate(3%, 3%); }
+  100% { transform: translate(0, 0); }
+}
+@media (max-width: 767px) { .site-grain { animation: none; opacity: 0.045; } }
+
+/* ── Typography helpers ─────────────────────────────────────────────────── */
+.site-2049 h1, .site-2049 h2, .site-2049 h3 { letter-spacing: -0.03em; }
+.s49-h1 { font-family: var(--font-display); font-size: var(--fs-h1); line-height: 0.96; letter-spacing: -0.045em; font-weight: 600; }
+.s49-h2 { font-family: var(--font-display); font-size: var(--fs-h2); line-height: 1.02; letter-spacing: -0.038em; font-weight: 600; }
+.s49-lead { font-size: var(--fs-lead); line-height: 1.6; color: var(--muted); }
+.s49-kicker {
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  font-family: var(--font-mono); font-size: var(--fs-micro); font-weight: 500;
+  letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted);
+}
+.s49-kicker .s49-index { color: var(--ember); }
+.text-ember-grad {
+  background: var(--grad-ember);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+}
+.text-ice-grad {
+  background: var(--grad-ice);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+}
+.text-outline {
+  color: transparent;
+  -webkit-text-stroke: 1px color-mix(in oklab, var(--text) 22%, transparent);
+}
+
+/* word-by-word headline reveal (motion drives the transforms) */
+.s49-split { display: inline; }
+.s49-word { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.08em; margin-bottom: -0.08em; }
+.s49-word > span { display: inline-block; will-change: transform; }
+
+/* separators */
+.s49-hairline { height: 1px; background: var(--grad-hairline); border: 0; }
+
+/* ── Buttons ────────────────────────────────────────────────────────────── */
+.s49-btn {
+  position: relative; isolation: isolate;
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem;
+  min-height: 3rem; padding: 0 1.5rem; border-radius: 999px;
+  font-weight: 600; font-size: 0.95rem; white-space: nowrap;
+  transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out),
+    color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
+}
+.s49-btn:active { transform: scale(0.97); }
+.s49-btn:focus-visible { outline: 2px solid var(--ice); outline-offset: 3px; border-radius: 999px; }
+.s49-btn[aria-disabled='true'], .s49-btn:disabled { opacity: 0.5; pointer-events: none; }
+.s49-btn .s49-btn-arrow { transition: transform var(--dur-base) var(--ease-out); }
+.s49-btn:hover .s49-btn-arrow { transform: translateX(3px); }
+
+.s49-btn-primary {
+  color: var(--on-ember);
+  background: linear-gradient(180deg, #ff7440, #ff5b1f 55%, #f04c12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 18px 44px -18px rgb(255 91 31 / 0.85), 0 0 0 1px rgb(255 120 70 / 0.4);
+  overflow: hidden;
+}
+.s49-btn-primary::after {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.45) 50%, transparent 70%);
+  transform: translateX(-120%);
+  transition: transform 900ms var(--ease-out);
+}
+.s49-btn-primary:hover { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 22px 56px -16px rgb(255 91 31 / 1), 0 0 0 1px rgb(255 140 90 / 0.6); }
+.s49-btn-primary:hover::after { transform: translateX(120%); }
+
+.s49-btn-secondary {
+  color: var(--text);
+  background: rgb(255 255 255 / 0.035);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  backdrop-filter: blur(10px);
+}
+.s49-btn-secondary:hover { background: rgb(255 255 255 / 0.07); box-shadow: inset 0 0 0 1px rgb(200 225 255 / 0.4); }
+
+.s49-btn-ghost { color: var(--muted); padding: 0 1rem; }
+.s49-btn-ghost:hover { color: var(--text); }
+
+.s49-btn-sm { min-height: 2.5rem; padding: 0 1.1rem; font-size: 0.875rem; }
+
+/* magnetic wrapper (JS sets --tx/--ty on fine pointers only) */
+.s49-magnet { display: inline-flex; transform: translate3d(var(--tx, 0), var(--ty, 0), 0); transition: transform 500ms var(--ease-out); }
+
+.s49-link {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-size: 0.9rem; font-weight: 500; color: var(--text);
+  background-image: linear-gradient(var(--ember), var(--ember));
+  background-size: 0% 1px; background-position: 0 100%; background-repeat: no-repeat;
+  padding-bottom: 2px;
+  transition: background-size var(--dur-slow) var(--ease-out), color var(--dur-base);
+}
+.s49-link:hover { background-size: 100% 1px; }
+.s49-link svg { color: var(--ember); transition: transform var(--dur-base) var(--ease-out); }
+.s49-link:hover svg { transform: translateX(3px); }
+
+/* ── Surfaces ───────────────────────────────────────────────────────────── */
+.s49-glass {
+  position: relative;
+  background: var(--grad-glass), rgb(13 17 24 / 0.72);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+/*
+ * Every card on the public pages (bordered panels with bg-surface / bg-bg) gets the 2049 surface:
+ * a faint glass gradient, a light-catching top edge and a cursor spotlight. Absolutely positioned
+ * layers (the hero scene's planes) and form controls are left alone.
+ */
+.site-2049 main :is(div, article, li, a, figure).border:is(.bg-surface, .bg-bg):not(.absolute, .fixed) {
+  position: relative;
+  background-image: var(--grad-glass);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045);
+  transition: border-color var(--dur-base) var(--ease-out), transform var(--dur-slow) var(--ease-out),
+    box-shadow var(--dur-slow) var(--ease-out);
+}
+.site-2049 main .bg-bg { background-color: rgb(9 12 17 / 0.82); }
+.site-2049 main .bg-surface\/40 { background-color: rgb(12 16 23 / 0.45); }
+
+.s49-spot::before,
+.site-2049 main :is(div, article, li, a).border:is(.bg-surface, .bg-bg):not(.absolute, .fixed)::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, -20%), rgb(159 231 255 / 0.075), transparent 45%);
+  opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .s49-spot:hover::before,
+  .site-2049 main :is(div, article, li, a).border:is(.bg-surface, .bg-bg):not(.absolute, .fixed):hover::before { opacity: 1; }
+  .site-2049 main :is(div, article, li, a).border:is(.bg-surface, .bg-bg):not(.absolute, .fixed):hover {
+    border-color: var(--line-strong);
+  }
+}
+
+/* inputs on the public site */
+.site-2049 main :is(input, select, textarea) { background-color: rgb(6 8 12 / 0.8); }
+.site-2049 main :is(input, select, textarea):focus { box-shadow: 0 0 0 4px var(--ember-soft); }
+
+/* ── Navigation ─────────────────────────────────────────────────────────── */
+.s49-nav-shell {
+  transition: background-color var(--dur-slow) var(--ease-out), box-shadow var(--dur-slow) var(--ease-out),
+    border-color var(--dur-slow) var(--ease-out), max-width var(--dur-slow) var(--ease-out), margin-top var(--dur-slow) var(--ease-out);
+}
+.s49-nav-shell[data-floating='true'] {
+  background: rgb(8 11 16 / 0.72);
+  border-color: var(--line);
+  box-shadow: 0 20px 50px -20px rgb(0 0 0 / 0.8), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* ── Hero backdrop (original animated visual; a video can replace it) ───── */
+.s49-backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.s49-aurora {
+  position: absolute; border-radius: 9999px; filter: blur(70px); opacity: 0.55; will-change: transform;
+}
+.s49-aurora-a { width: 56vmax; height: 40vmax; left: -18vmax; top: -16vmax;
+  background: radial-gradient(closest-side, rgb(255 91 31 / 0.5), transparent); animation: s49-drift-a 22s var(--ease-in-out) infinite alternate; }
+.s49-aurora-b { width: 50vmax; height: 42vmax; right: -16vmax; top: -10vmax;
+  background: radial-gradient(closest-side, rgb(120 200 255 / 0.34), transparent); animation: s49-drift-b 26s var(--ease-in-out) infinite alternate; }
+.s49-aurora-c { width: 60vmax; height: 30vmax; left: 20%; bottom: -20vmax;
+  background: radial-gradient(closest-side, rgb(47 214 192 / 0.22), transparent); animation: s49-drift-a 30s var(--ease-in-out) infinite alternate-reverse; }
+@keyframes s49-drift-a { to { transform: translate3d(8vmax, 6vmax, 0) scale(1.12); } }
+@keyframes s49-drift-b { to { transform: translate3d(-9vmax, 7vmax, 0) scale(0.92); } }
+
+/* perspective light-grid floor that glides toward the viewer */
+.s49-horizon {
+  position: absolute; left: -50%; right: -50%; bottom: 0; height: 40%;
+  perspective: 520px; perspective-origin: 50% 0%;
+  mask-image: linear-gradient(to bottom, transparent 0%, black 40%, black 72%, transparent 100%);
+  opacity: 0.75;
+}
+.s49-horizon::before {
+  content: ''; position: absolute; inset: 0 0 -60% 0;
+  transform: rotateX(72deg) translate3d(0, 0, 0); transform-origin: 50% 0%;
+  background-image:
+    linear-gradient(to right, rgb(159 231 255 / 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(159 231 255 / 0.16) 1px, transparent 1px);
+  background-size: 64px 64px;
+  animation: s49-glide 3.2s linear infinite;
+}
+@keyframes s49-glide { to { transform: rotateX(72deg) translate3d(0, 64px, 0); } }
+.s49-horizon-glow {
+  position: absolute; left: 0; right: 0; top: 8%; height: 1px; opacity: 0.55;
+  background: linear-gradient(90deg, transparent 20%, rgb(255 140 90 / 0.55) 45%, rgb(159 231 255 / 0.55) 65%, transparent 85%);
+  box-shadow: 0 0 40px 6px rgb(255 120 60 / 0.12);
+}
+.s49-vignette { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 40%, transparent 45%, rgb(3 4 6 / 0.85) 100%); }
+.s49-scanline {
+  position: absolute; inset: 0; opacity: 0.25;
+  background: repeating-linear-gradient(to bottom, transparent 0 3px, rgb(255 255 255 / 0.018) 3px 4px);
+}
+.s49-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.2s var(--ease-out); }
+.s49-video[data-ready='true'] { opacity: 0.55; }
+
+/* 3D stage fallbacks */
+.s49-core-poster {
+  position: absolute; inset: 0; display: grid; place-items: center;
+}
+.s49-core-poster::before {
+  content: ''; position: absolute; width: 70%; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 91 31 / 0.28), rgb(159 231 255 / 0.08) 60%, transparent);
+  filter: blur(10px);
+}
+
+/* scroll cue */
+.s49-scroll-cue { width: 1px; height: 44px; background: linear-gradient(to bottom, transparent, var(--line-strong)); position: relative; overflow: hidden; }
+.s49-scroll-cue::after {
+  content: ''; position: absolute; left: 0; top: -40%; width: 1px; height: 40%;
+  background: linear-gradient(to bottom, transparent, var(--ember));
+  animation: s49-cue 2.2s var(--ease-in-out) infinite;
+}
+@keyframes s49-cue { to { top: 110%; } }
+
+/* actions ticker */
+.s49-ticker { mask-image: linear-gradient(90deg, transparent, black 12%, black 88%, transparent); }
+.s49-ticker-track { display: flex; width: max-content; animation: s49-ticker 42s linear infinite; }
+.s49-ticker:hover .s49-ticker-track { animation-play-state: paused; }
+@keyframes s49-ticker { to { transform: translate3d(-50%, 0, 0); } }
+
+/* cinematic image mask */
+.s49-frame {
+  position: relative; border-radius: var(--radius-l); overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line-strong), 0 60px 120px -40px rgb(0 0 0 / 0.9), 0 0 120px -30px rgb(255 91 31 / 0.25);
+}
+.s49-frame::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.06), transparent 18%, transparent 75%, rgb(5 7 10 / 0.5));
+}
+
+/* footer wordmark */
+.s49-wordmark {
+  font-family: var(--font-display); font-weight: 600; font-size: var(--fs-mega);
+  line-height: 0.8; letter-spacing: -0.06em; white-space: nowrap;
+  background: linear-gradient(180deg, rgb(238 242 247 / 0.16), rgb(238 242 247 / 0.015) 85%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  user-select: none;
+}
+
+/* route transition loader */
+.s49-route-line { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 60; overflow: hidden; }
+.s49-route-line::after {
+  content: ''; position: absolute; inset: 0; width: 30%;
+  background: linear-gradient(90deg, transparent, var(--ember), var(--ice), transparent);
+  animation: s49-route 1s var(--ease-in-out) infinite;
+}
+@keyframes s49-route { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+
+/* ── Mobile & reduced motion ────────────────────────────────────────────── */
+@media (max-width: 767px) {
+  .s49-aurora { filter: blur(50px); opacity: 0.45; animation: none; }
+  .s49-horizon::before { animation-duration: 5s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-grain, .s49-aurora, .s49-horizon::before, .s49-ticker-track, .s49-scroll-cue::after { animation: none !important; }
+  .s49-magnet { transform: none !important; }
+}
+
+/* gradient headline words (each word is its own clipped span) */
+.s49-grad-words .s49-word > span {
+  background: var(--grad-ember);
+  background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+}
+
+/* the 3D stage fades out at its edges instead of being cut off */
+.s49-core-stage {
+  -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, black 72%, transparent 100%);
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, black 72%, transparent 100%);
+}
