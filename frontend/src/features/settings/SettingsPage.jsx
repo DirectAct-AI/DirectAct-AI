@@ -196,7 +196,7 @@ function VoiceSettings() {
             {{ 'en-IN': 'English', 'mr-IN': 'मराठी', 'hi-IN': 'हिन्दी' }[l]}
           </button>
         ))}
-        <SpeakerButton speakKey={`sample:${sample}`} source="text" text={SAMPLES[sample]} />
+        <SpeakerButton speakKey={`sample:${sample}`} source="text" text={SAMPLES[sample]} label="Play sample" className="rounded-full border border-line" />
       </div>
       <div className={row}>
         <div className="min-w-0 flex-1">

@@ -26,7 +26,7 @@ const LABEL = {
  * The speaker control on one message. It reads exactly this message (by its id; its visible text is
  * the fallback) and shows the real playback state. Only one message speaks at a time.
  */
-export function SpeakerButton({ speakKey, source = 'message', id, text, className = '' }) {
+export function SpeakerButton({ speakKey, source = 'message', id, text, className = '', label: idleLabel }) {
   const mine = useSpeech((s) => s.key === speakKey);
   const state = useSpeech((s) => (s.key === speakKey ? s.state : 'idle'));
   const engine = useSpeech((s) => (s.key === speakKey ? s.engine : null));
@@ -57,7 +57,7 @@ export function SpeakerButton({ speakKey, source = 'message', id, text, classNam
         {state === 'paused' && <Play size={14} />}
         {state === 'blocked' && <><Play size={14} /> Play voice</>}
         {state === 'error' && <AlertCircle size={15} />}
-        {(state === 'idle' || state === 'stopped') && <Volume2 size={15} />}
+        {(state === 'idle' || state === 'stopped') && <><Volume2 size={15} />{idleLabel && <span>{idleLabel}</span>}</>}
         {state === 'completed' && <RotateCcw size={14} />}
       </button>
       {(state === 'playing' || state === 'paused') && (

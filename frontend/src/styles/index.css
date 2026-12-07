@@ -205,3 +205,25 @@
 .voice-wave.is-active > span { animation: da-wave .9s ease-in-out infinite; }
 @keyframes da-wave { 0%, 100% { height: 30%; } 50% { height: 100%; } }
 @media (prefers-reduced-motion: reduce) { .voice-wave.is-active > span { animation: none; height: 70%; } }
+
+/* Workspace: a quiet ember glow at the top of the thread (static; no motion) */
+.thread-backdrop { background:
+  radial-gradient(900px 260px at 50% -120px, color-mix(in srgb, var(--ember) 9%, transparent), transparent 70%); }
+[data-theme='light'] .thread-backdrop { background:
+  radial-gradient(900px 260px at 50% -120px, color-mix(in srgb, var(--ember) 6%, transparent), transparent 70%); }
+
+/* Thinking: the brand node pulses, three dots breathe */
+.thinking-mark::after { content: ''; position: absolute; inset: -4px; border-radius: 12px; border: 1.5px solid var(--ember);
+  opacity: 0; animation: da-ring 1.6s ease-out infinite; }
+@keyframes da-ring { 0% { opacity: .6; transform: scale(.85); } 100% { opacity: 0; transform: scale(1.25); } }
+.thinking-dots > span { width: 5px; height: 5px; border-radius: 9999px; background: var(--ember); animation: da-breathe 1.2s ease-in-out infinite; }
+.thinking-dots > span:nth-child(2) { animation-delay: .15s; }
+.thinking-dots > span:nth-child(3) { animation-delay: .3s; }
+
+/* Animated mark (same motion as public/brand/directact-logo-animated.svg): node pops, chevron slides in, tip ring */
+.logo-animated .logo-node { transform-box: fill-box; transform-origin: center; animation: da-pop .5s cubic-bezier(.22,1,.36,1) both; }
+.logo-animated .logo-chevron { animation: da-slide .6s .3s cubic-bezier(.22,1,.36,1) both; }
+.logo-animated .logo-ring { transform-box: fill-box; transform-origin: center; opacity: 0; animation: da-ring2 .8s .85s ease-out; }
+@keyframes da-pop { 0% { transform: scale(0); } 70% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes da-slide { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+@keyframes da-ring2 { 0% { opacity: .8; transform: scale(.2); } 100% { opacity: 0; transform: scale(1.6); } }

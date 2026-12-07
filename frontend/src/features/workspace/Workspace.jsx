@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence } from 'motion/react';
 import {
-  Activity, ArrowDown, AppWindow, FileSearch, Globe2, History as HistoryIcon, MessagesSquare, RotateCcw, Search, Volume2, VolumeX, WifiOff,
+  Activity, ArrowDown, AppWindow, FileSearch, Globe2, History as HistoryIcon, Mail, MessagesSquare, CirclePlay, Search, Volume2, VolumeX, WifiOff,
 } from 'lucide-react';
 import { useApp } from '../../store/app.js';
 import { useBrowser } from '../../store/browser.js';
@@ -11,7 +11,7 @@ import { sendChat, sendCancelTask } from '../../lib/socket.js';
 import { isActive, taskPhase } from '../../lib/taskModel.js';
 import { cx, relativeTime } from '../../lib/format.js';
 import { useSpeech, setVoicePrefs, stop as stopVoice } from '../../lib/speech.js';
-import { Message } from './Message.jsx';
+import { Message, ThinkingRow } from './Message.jsx';
 import { Composer } from './Composer.jsx';
 import { InterventionCard } from './InterventionCard.jsx';
 import { TaskTracker } from './TaskTracker.jsx';
@@ -27,8 +27,9 @@ const SUGGESTIONS = [
   { icon: Search, text: 'Search the web for the best-reviewed noise-cancelling headphones under $200' },
   { icon: FileSearch, text: 'Open this PDF and tell me what it says about cancellation: ' },
   { icon: Globe2, text: 'Go to wikipedia.org and summarize today’s featured article' },
+  { icon: Mail, text: 'Email priya at example dot com that the invoice is paid — show me the draft before sending' },
+  { icon: CirclePlay, text: 'Play the official trailer of the latest Marvel movie on YouTube' },
   { icon: HistoryIcon, text: 'What did I work on earlier?' },
-  { icon: RotateCcw, text: 'Continue my previous task' },
 ];
 
 const EMPTY = [];
@@ -85,6 +86,9 @@ export default function Workspace() {
   const currentTask = sessionTasks[0];
   const activeTask = sessionTasks.find(isActive);
   const streaming = messages.some((m) => streamingIds[m.id]);
+  const last = messages[messages.length - 1];
+  // Sent, no words back yet and no task card to show: say that Direct Act is working on it.
+  const thinking = !!last && last.role === 'user' && !streaming && !activeTask && pending.length === 0 && wsStatus === 'connected';
 
   const onSend = useCallback(async (text, mode) => {
     let sid = useApp.getState().activeSessionId;
@@ -135,6 +139,11 @@ export default function Workspace() {
               {!activeSessionId && 'Start by describing what you need'}
             </p>
           </div>
+          <NavLink to="/app/browser" className="hidden items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11.5px] text-muted hover:text-text sm:inline-flex"
+            title={browserStatus?.connected ? 'Chrome is connected' : 'Chrome is not connected yet'}>
+            <span className={cx('size-1.5 rounded-full', browserStatus?.connected ? 'bg-signal' : hasProfile ? 'bg-amber' : 'bg-faint')} />
+            {browserStatus?.connected ? 'Chrome connected' : hasProfile ? 'Chrome ready' : 'No Chrome profile'}
+          </NavLink>
           {phase && (
             <button onClick={() => setLivePanelOpen(true)} className="xl:hidden" aria-label="Show live task progress">
               <Pill tone={phase.tone} dot={isActive(currentTask)}>{phase.label}</Pill>
@@ -152,13 +161,20 @@ export default function Workspace() {
         <div ref={scroller} onScroll={(e) => {
           const el = e.currentTarget;
           setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
-        }} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        }} className="thread-backdrop relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto flex min-h-full w-full max-w-[780px] flex-col gap-5 px-4 py-6 sm:px-6">
             {loadingHistory && messages.length === 0 && (
               <div className="grid flex-1 place-items-center"><Spinner size={22} className="text-ember" /></div>
             )}
             {empty && <Welcome hasProfile={hasProfile} connected={!!browserStatus?.connected} />}
-            {messages.map((m) => <Message key={m.id} msg={m} streaming={!!streamingIds[m.id]} />)}
+            {messages.map((m, i) => (
+              <Message key={m.id} msg={m} streaming={!!streamingIds[m.id]}
+                onRetry={m.role === 'assistant' && !activeTask ? () => {
+                  const prev = messages.slice(0, i).reverse().find((x) => x.role === 'user');
+                  if (prev) onSend(prev.content);
+                } : undefined} />
+            ))}
+            {thinking && <ThinkingRow />}
             {currentTask && isActive(currentTask) && (
               <div className="xl:hidden"><TaskTracker task={currentTask} compact /></div>
             )}
@@ -258,7 +274,7 @@ function Welcome({ hasProfile, connected }) {
   const setDraft = useApp((s) => s.setComposerDraft);
   return (
     <div className="my-auto py-6">
-      <LogoMark size={44} />
+      <LogoMark size={52} animated />
       <h2 className="mt-5 text-fluid-h1 font-semibold">What should we get done?</h2>
       <p className="mt-2 max-w-lg text-muted">Describe it like you would to a person. Direct Act works in your Chrome and shows every step here.</p>
       {!hasProfile && (

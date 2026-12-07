@@ -21,7 +21,7 @@ const CAPS = [
   { icon: AppWindow, title: 'Works on websites it has never seen', body: 'Instead of site-specific scripts, it inspects each page’s links, buttons and fields and picks one typed action at a time: open, click, type, select, scroll, read, switch tabs.', span: 'lg:col-span-2' },
   { icon: BrainCircuit, title: 'Plans as it goes', body: 'The plan adapts to what the page actually shows. When something unexpected appears, it re-plans or asks.' },
   { icon: Hand, title: 'Human-in-the-Loop', body: 'Missing details, logins, two-step codes, CAPTCHAs and consequential actions pause the task and ask you, by text and voice.' },
-  { icon: Mic, title: 'Voice and text', body: 'Questions are shown and read aloud. Answer by typing, tapping an option or speaking, where your browser supports speech.' },
+  { icon: Mic, title: 'Voice and text', body: 'Replies and requests are read aloud in an AI voice, in English, Marathi or Hindi. Answer by typing, tapping an option or speaking.' },
   { icon: History, title: 'Remembers your tasks', body: 'A private history of the tasks you asked for: search it, ask about past work, continue unfinished tasks, or delete it.', span: 'lg:col-span-2' },
   { icon: FileText, title: 'Reads documents', body: 'PDFs and long pages are read with page references, so answers point to where they came from.' },
   { icon: PanelsTopLeft, title: 'Your Chrome, your sign-ins', body: 'With your permission in Chrome, it connects to the Chrome you already use and works in an empty task tab, so sites you are signed in to stay signed in. Your other tabs are left alone.', span: 'lg:col-span-2' },

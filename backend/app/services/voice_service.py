@@ -55,8 +55,10 @@ VOICES: dict[str, str] = {
 }
 
 LANGS = {"auto", "mr-IN", "hi-IN", "en-IN"}
-SEGMENT_CHARS = 420           # ~20-30 s of speech per segment
-FIRST_SEGMENT_CHARS = 170     # short first segment: audio starts after one quick request
+# The free Gemini tier allows ~10 speech requests per model per day, so segments are large (fewer requests); with
+# billing enabled they can be smaller for a faster start (TTS_SEGMENT_CHARS / TTS_FIRST_SEGMENT_CHARS).
+SEGMENT_CHARS = settings.tts_segment_chars            # ~45-60 s of speech per segment
+FIRST_SEGMENT_CHARS = settings.tts_first_segment_chars  # first segment shorter so audio starts sooner
 MAX_TOTAL_CHARS = 12_000      # a very long answer is still read fully up to this size, in segments
 _CACHE_BYTES = 40 * 1024 * 1024
 _CACHE_TTL_S = 15 * 60
@@ -78,7 +80,7 @@ _IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]+)\]\((?:[^)]*)\)")
 _URL = re.compile(r"https?://([^/\s)]+)[^\s)]*")
 _HTML = re.compile(r"<[^>\n]{1,200}>")
-_EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍⭐⬆↔-⇿]")
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF⌀-⏿☀-➿️‍⭐⬆↔-⇿]")
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}.*$", re.M)
 
 
@@ -151,38 +153,56 @@ def style_for(lang: str) -> str:
 _SENTENCE_END = re.compile(r"(?<=[.!?।…])\s+")
 
 
+def _split_long(sentence: str, limit: int) -> list[str]:
+    """Split one over-long sentence into near-equal pieces at commas or spaces (no tiny leftovers)."""
+    import math
+    n = math.ceil(len(sentence) / limit)
+    pieces, rest = [], sentence
+    while n > 1:
+        target = len(rest) // n
+        lo, hi = max(1, target - 60), min(len(rest) - 1, target + 40)
+        commas = [i + 1 for i in range(lo, hi) if rest.startswith(", ", i)]
+        spaces = [i for i in range(lo, hi) if rest[i] == " "]
+        cands = commas or spaces
+        cut = min(cands, key=lambda i: abs(i - target)) if cands else target
+        pieces.append(rest[:cut].strip())
+        rest = rest[cut:].strip()
+        n -= 1
+    pieces.append(rest)
+    return [p for p in pieces if p]
+
+
 def segments(text: str, limit: int = SEGMENT_CHARS, first_limit: int = FIRST_SEGMENT_CHARS) -> list[str]:
-    """Split at sentence boundaries into chunks of at most ~limit chars (never mid-word). The first chunk is
-    kept short so audio starts quickly; the browser fetches the next chunk while the first one plays."""
+    """Split at sentence boundaries into chunks of at most ~limit chars (never mid-word). The first chunk
+    usually holds only the opening sentence(s), up to ~first_limit chars, so audio starts quickly; the browser
+    fetches the next chunk while the first one plays. A short opening ("Hello!") is never a chunk on its own."""
     truncated = len(text) > MAX_TOTAL_CHARS
     if truncated:
         cut = text.rfind(" ", 0, MAX_TOTAL_CHARS)
         text = text[:cut if cut > 0 else MAX_TOTAL_CHARS]
+    first_limit = min(first_limit, limit)
+    sentences: list[str] = []
+    for sentence in _SENTENCE_END.split(text):
+        sentence = sentence.strip()
+        if sentence:
+            sentences.extend(_split_long(sentence, limit) if len(sentence) > limit else [sentence])
     out: list[str] = []
     cur = ""
-    for sentence in _SENTENCE_END.split(text):
-        limit_now = min(limit, first_limit) if not out else limit
-        sentence = sentence.strip()
-        if not sentence:
-            continue
-        while len(sentence) > limit_now:                         # one very long sentence: split at a comma/space
-            cut = max(sentence.rfind(", ", 0, limit_now), sentence.rfind(" ", 0, limit_now))
-            cut = cut if cut > limit_now // 3 else limit_now
-            piece, sentence = sentence[:cut].strip(), sentence[cut:].lstrip(", ").strip()
-            if cur:
-                out.append(cur)
-                cur = ""
-            out.append(piece)
-            limit_now = limit
-        # Keep a very short opening ("Hello!") together with the next sentence: one tiny clip and then a wait
-        # for the second sounds broken.
-        if cur and len(cur) + 1 + len(sentence) > (limit_now if (out or len(cur) >= 60) else limit):
+    for sentence in sentences:
+        cap = limit if out else first_limit
+        if cur and len(cur) + 1 + len(sentence) > cap and (out or len(cur) >= 60):
             out.append(cur)
             cur = sentence
         else:
             cur = f"{cur} {sentence}".strip()
+        if not out and len(cur) > first_limit and len(cur) >= 60:
+            out.append(cur)
+            cur = ""
     if cur:
-        out.append(cur)
+        if out and len(cur) < 40 and len(out[-1]) + 1 + len(cur) <= limit * 1.25:
+            out[-1] = f"{out[-1]} {cur}"          # no tiny last chunk
+        else:
+            out.append(cur)
     if truncated:
         out.append("This message continues on screen; the rest is too long to read aloud.")
     return out
@@ -227,6 +247,7 @@ def _api_keys() -> list[str]:
 
 
 def _retry_after(resp: httpx.Response) -> Optional[float]:
+    """Seconds until the provider accepts requests again ("retryDelay": "12s", or "retry in 20h6m58s")."""
     try:
         for d in resp.json().get("error", {}).get("details", []) or []:
             delay = d.get("retryDelay")
@@ -234,8 +255,17 @@ def _retry_after(resp: httpx.Response) -> Optional[float]:
                 return float(str(delay).rstrip("s"))
     except Exception:
         pass
-    m = re.search(r"retry in ([\d.]+)\s*s", resp.text, re.I)
-    return float(m.group(1)) if m else None
+    m = re.search(r"retry in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)", resp.text, re.I)
+    if not m or not m.group(1):
+        return None
+    total = 0.0
+    for num, unit in re.findall(r"([\d.]+)([hms])", m.group(1)):
+        total += float(num) * {"h": 3600, "m": 60, "s": 1}[unit]
+    return total or None
+
+
+def _daily_limit(resp: httpx.Response) -> bool:
+    return "per day" in resp.text.lower()
 
 
 def _find_audio(obj) -> Optional[dict]:
@@ -254,12 +284,22 @@ def _find_audio(obj) -> Optional[dict]:
     return None
 
 
+def _quota_message(wait: Optional[float]) -> str:
+    when = ""
+    if wait:
+        h, m = int(wait // 3600), int(wait % 3600 // 60)
+        when = f" It resets in about {h} h {m} min." if h else f" It resets in about {max(1, m)} min."
+    return ("Today's AI voice quota for this Gemini API key is used up (the free tier allows only a few voice "
+            "requests per day)." + when)
+
+
 class GeminiSpeech:
     """Gemini API speech generation (Interactions API). Tries the configured model, then the
     lighter fallback model when the first is rate-limited or unavailable."""
 
     def __init__(self) -> None:
         self._client: Optional[httpx.AsyncClient] = None
+        self._blocked_until: dict[str, float] = {}   # model → monotonic time its quota resets
 
     @property
     def configured(self) -> bool:
@@ -269,6 +309,16 @@ class GeminiSpeech:
         return [m for m in dict.fromkeys([settings.tts_model, settings.tts_fallback_model]) if m]
 
     async def synthesize(self, text: str, voice: str, style: str) -> tuple[bytes, str]:
+        try:
+            return await self._synthesize_once(text, voice, style)
+        except VoiceUnavailable as e:
+            # A short per-minute quota wait is worth it (the person is waiting for this audio anyway).
+            if e.code == "rate_limited" and e.retry_after is not None and e.retry_after <= 10:
+                await asyncio.sleep(e.retry_after + 0.5)
+                return await self._synthesize_once(text, voice, style)
+            raise
+
+    async def _synthesize_once(self, text: str, voice: str, style: str) -> tuple[bytes, str]:
         if not settings.tts_enabled:
             raise VoiceUnavailable("AI voice is turned off on this server (TTS_ENABLED=false).", code="disabled")
         keys = _api_keys()
@@ -277,7 +327,12 @@ class GeminiSpeech:
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
         last: VoiceUnavailable = VoiceUnavailable("The AI voice service did not answer.")
-        for model in self.models():
+        now = time.monotonic()
+        models = [m for m in self.models() if self._blocked_until.get(m, 0) <= now]
+        if not models:
+            wait = min(self._blocked_until.values()) - now
+            raise VoiceUnavailable(_quota_message(wait), wait, "quota_exhausted")
+        for model in models:
             for key in keys:
                 body = {
                     "model": model,
@@ -303,7 +358,14 @@ class GeminiSpeech:
                         data = pcm_to_wav(data)
                     return data, model
                 if resp.status_code == 429:
-                    last = VoiceUnavailable("The AI voice quota is used up for the moment.", _retry_after(resp), "rate_limited")
+                    wait = _retry_after(resp)
+                    if _daily_limit(resp) or (wait or 0) > 120:
+                        # Daily quota: stop asking this model until it resets (saves time on every click).
+                        if len(keys) == 1 and wait:
+                            self._blocked_until[model] = time.monotonic() + wait
+                        last = VoiceUnavailable(_quota_message(wait), wait, "quota_exhausted")
+                    else:
+                        last = VoiceUnavailable("The AI voice quota is used up for the moment.", wait, "rate_limited")
                 elif resp.status_code in (401, 403):
                     last = VoiceUnavailable("The Gemini API key was not accepted for speech generation.", code="auth")
                 elif resp.status_code in (400, 404):

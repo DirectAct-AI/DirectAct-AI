@@ -65,7 +65,7 @@ export function speechText(md) {
     .replace(/https?:\/\/(?:www\.)?([^/\s)]+)[^\s)]*/g, '$1')
     .replace(/`([^`\n]+)`/g, '$1')
     .replace(/<[^>\n]{1,200}>/g, ' ')
-    .replace(/(?:[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]|\u{FE0F}|\u{200D})/gu, '')
+    .replace(/(?:[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}]|\u{FE0F}|\u{200D})/gu, '')
     .split('\n')
     .map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, '').replace(/^\s*>\s?/, '').replace(/^\s*(?:[-*+•]|\d+[.)])\s+/, '')
       .replace(/(\*\*|__|\*|_|~~)(?=\S)(.+?)(?<=\S)\1/g, '$2').replace(/\|/g, ', ').trim())

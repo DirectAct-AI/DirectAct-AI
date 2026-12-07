@@ -35,7 +35,7 @@ const GROUPS = [
     title: 'Human-in-the-Loop is built into every task.',
     items: [
       [Hand, 'Approvals for consequential actions', 'Buying, paying, sending, posting, deleting and account changes always need your Approve, one action at a time.'],
-      [Mic, 'Voice and text', 'Every question is shown and spoken. Answer by typing, tapping an option or speaking, where your browser supports speech recognition.'],
+      [Mic, 'Voice and text', 'Replies and requests can be read aloud with an AI voice in English, Marathi or Hindi. Answer by typing, tapping an option or speaking, where your browser supports speech recognition.'],
       [Clock3, '120-second reply window', 'A visible countdown on every question. If time runs out, only that task stops and its progress is kept.'],
     ],
   },

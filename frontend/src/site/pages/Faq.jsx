@@ -12,7 +12,7 @@ const FAQ = [
   ]],
   ['Using it', [
     ['How does the browser automation work?', <>For each step, Direct Act reads the live page (text, links, buttons and fields), an AI planner chooses one action from a fixed set, the action runs in the task tab, and the result is checked before the next step. See <Link to="/how-it-works">How it works</Link>.</>],
-    ['Does Direct Act support voice?', 'Yes. Questions are shown and read aloud using your browser’s speech features. You can reply by voice where your browser supports speech recognition; otherwise type or tap an option. If voice fails, text always works.'],
+    ['Does Direct Act support voice?', 'Yes. Every reply and every request has a speaker button that reads it aloud with an AI voice in English, Marathi or Hindi, and requests that pause a task can be announced automatically. You can reply by voice where your browser supports speech recognition, or type or tap an option. Text is always shown, so nothing depends on audio.'],
     ['How does Human-in-the-Loop work?', 'When Direct Act needs information, a decision, a sign-in, a code, or your approval, it pauses the task and asks in the conversation. You have 120 seconds to answer. If there is no reply, only that task stops; your browser stays open and the task can be continued later.'],
     ['Which actions need my approval?', 'Sending, posting, buying, paying, booking, deleting, transferring, changing account or security settings, signing out and accepting terms. Each approval covers one action, on the exact page and text you were shown.'],
     ['Can it continue a task later?', 'Yes. Say “continue my previous task” or use the continue button in History. It re-checks the live page first and does not repeat steps it already finished.'],

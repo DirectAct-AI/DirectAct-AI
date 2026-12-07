@@ -92,7 +92,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     # Run the optional greeting in the background. This lets the receive loop
     # accept a command immediately after the socket opens instead of making
     # the first user message race the greeting handshake.
-    greeting_task = asyncio.create_task(_send_greeting_if_empty(session_id))
+    greeting_started = asyncio.Event()
+    greeting_task = asyncio.create_task(_send_greeting_if_empty(session_id, greeting_started))
 
     await manager.send_status(session_id, "connected", {
         "session_id": session_id,
@@ -131,9 +132,14 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     await manager.send_to_session(session_id, {"type": "pong"})
 
                 elif event_type == "chat_message":
-                    # Preserve greeting history ordering, but never drop an
-                    # early message sent by the local app during connect.
-                    await greeting_task
+                    # A first message that arrives before the greeting began makes the greeting pointless (it would
+                    # appear as a reply to that message): drop it. One already streaming is finished first.
+                    if not greeting_task.done() and not greeting_started.is_set():
+                        greeting_task.cancel()
+                    try:
+                        await greeting_task
+                    except asyncio.CancelledError:
+                        pass
                     await _start_chat_job(
                         session_id=session_id,
                         user_content=payload.get("content", ""),
@@ -203,11 +209,13 @@ GREETING_MESSAGES = [
 ]
 
 
-async def _send_greeting_if_empty(session_id: str) -> None:
+async def _send_greeting_if_empty(session_id: str, started: "asyncio.Event | None" = None) -> None:
     """
     Stream a greeting assistant message if the session has no prior messages.
-    Persists the greeting to the DB so it loads on reconnect.
+    Persists the greeting to the DB so it loads on reconnect. Waits a moment first so that a message the
+    app sends right after connecting (a new conversation's first request) can cancel it.
     """
+    await asyncio.sleep(0.8)
     lock = _greeting_locks.setdefault(session_id, asyncio.Lock())
     async with lock:
         async with AsyncSessionLocal() as db:
@@ -222,6 +230,8 @@ async def _send_greeting_if_empty(session_id: str) -> None:
 
             greeting = random.choice(GREETING_MESSAGES)
             msg_id = str(uuid.uuid4())
+            if started is not None:
+                started.set()
 
             words = greeting.split(" ")
             for i in range(0, len(words), 4):

@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     tts_model: str = Field(default="gemini-3.8-flash-tts")
     tts_fallback_model: str = Field(default="gemini-3.8-flash-lite-tts")
     tts_voice: str = Field(default="Erinome")
+    tts_segment_chars: int = Field(default=900, ge=200, le=3000)
+    tts_first_segment_chars: int = Field(default=320, ge=100, le=3000)
     openai_api_key: str = Field(default="")
     openai_api_keys: str = Field(default="")
 

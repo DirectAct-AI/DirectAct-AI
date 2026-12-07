@@ -224,3 +224,33 @@ async def test_live_gemini_speech(text, lang):
     audio, model, info = await svc.speak("live", text, "Erinome", detect_language(text))
     assert detect_language(text) == lang
     assert info.sample_rate == 24000 and info.channels == 1 and info.duration_s > 1.0 and model.startswith("gemini")
+
+
+def test_daily_quota_is_recognised_and_not_retried_on_every_click(monkeypatch):
+    import httpx
+    from app.services.voice_service import GeminiSpeech, _retry_after
+    msg = ('{"error":{"message":"Rate limit exceeded for model gemini-3.8-flash-tts (limit: 10 requests per day on '
+           'Free Tier). Please retry in 20h6m58s or upgrade your tier.","code":"too_many_requests"}}')
+    r = httpx.Response(429, text=msg)
+    assert _retry_after(r) == 20 * 3600 + 6 * 60 + 58
+    assert _retry_after(httpx.Response(429, text="retry in 12.5s")) == 12.5
+
+    calls = []
+
+    class FakeClient:
+        async def post(self, url, json, headers):
+            calls.append(json["model"])
+            return httpx.Response(429, text=msg)
+
+    monkeypatch.setattr(vs.settings, "gemini_api_key", "k")
+    monkeypatch.setattr(vs.settings, "gemini_api_keys", "")
+    g = GeminiSpeech()
+    g._client = FakeClient()
+
+    async def go():
+        for _ in range(3):
+            with pytest.raises(VoiceUnavailable) as e:
+                await g.synthesize("Hello.", "Erinome", "calm")
+            assert e.value.code == "quota_exhausted" and "20 h" in str(e.value)
+    asyncio.run(go())
+    assert len(calls) == 2            # each model asked once; later clicks fail fast without a request

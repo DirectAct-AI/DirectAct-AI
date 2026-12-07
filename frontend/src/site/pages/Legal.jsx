@@ -60,7 +60,10 @@ export function Privacy() {
             sites you visit during a task receive the same information they would if you visited them yourself.
           </p>
           <p>
-            <strong>Voice:</strong> spoken questions use your browser’s speech synthesis. Voice replies use your browser’s speech recognition;
+            <strong>Voice:</strong> when you press a speaker button, or when a paused task announces its request, the text being read is sent
+            from the Direct Act server to Google’s Gemini API to create the audio. The audio is played once and not saved. If that voice is
+            unavailable, your browser’s own speech synthesis may be used instead, labelled “Browser voice”. You can turn voice off in
+            Settings. Voice replies use your browser’s speech recognition;
             depending on the browser, audio may be sent to the browser maker’s service to be transcribed (Chrome uses a Google service).
             You can always reply by text instead.
           </p>

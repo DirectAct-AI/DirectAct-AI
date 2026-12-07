@@ -1,15 +1,16 @@
 import { cx } from '../../lib/format.js';
 
 /** Direct Act mark: a forward chevron whose tip is a cursor point, starting from a "live" node. */
-export function LogoMark({ size = 32, className = '', title }) {
+export function LogoMark({ size = 32, className = '', title, animated = false }) {
   return (
     <svg
-      viewBox="0 0 64 64" width={size} height={size} className={cx('shrink-0', className)}
+      viewBox="0 0 64 64" width={size} height={size} className={cx('shrink-0', animated && 'logo-animated', className)}
       role={title ? 'img' : undefined} aria-label={title} aria-hidden={title ? undefined : true}
     >
       <rect width="64" height="64" rx="16" className="fill-text dark:fill-raised" />
-      <path d="M19 18h14.5L48 32 33.5 46H19l14.5-14z" className="fill-ember" />
-      <circle cx="19" cy="32" r="4.5" className="fill-signal" />
+      <path d="M19 18h14.5L48 32 33.5 46H19l14.5-14z" className="logo-chevron fill-ember" />
+      {animated && <circle cx="48" cy="32" r="10" className="logo-ring fill-none stroke-ember" strokeWidth="2" />}
+      <circle cx="19" cy="32" r="4.5" className="logo-node fill-signal" />
     </svg>
   );
 }
